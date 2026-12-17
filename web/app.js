@@ -128,8 +128,9 @@ function remember(text) {
 
 function resetCard() {
   $('review').hidden = true;
-  $('capture').removeAttribute('src');
-  $('capture').hidden = true;
+  $('inspection').hidden = true;
+  $('capture').width = $('capture').height = 1;
+  $('viewport').classList.remove('full');
   $('decisions').replaceChildren();
   $('scope').textContent = $('step').textContent = $('prose').textContent = '';
 }
@@ -226,12 +227,68 @@ function choice(text, handler, primary=false) {
   $('decisions').append(button);
 }
 
-function display(data) {
+// Render only the local review copy. The server retains the exact original image.
+async function inspectImage(source,point,version) {
+  if (!source?.startsWith('data:image/jpeg;base64,')) throw new Error('Screenshot unavailable.');
+  const frame = new Image();
+  frame.src = source;
+  await frame.decode();
+  if (version !== generation) return;
+  const canvas = $('capture');
+  const w = canvas.width = frame.naturalWidth;
+  const h = canvas.height = frame.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(frame,0,0);
+  let x = w/2;
+  let y = h/2;
+  if (point) {
+    if (![point.x,point.y].every(n => Number.isInteger(n) && n >= 0 && n <= 1000)) {
+      throw new Error('Target point outside the screenshot.');
+    }
+    x = (w-1)*point.x/1000;
+    y = (h-1)*point.y/1000;
+    const radius = Math.max(12, Math.max(w,h)/55);
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(radius/20,radius/20);
+    for (const [width,color] of [[9,'#18223c'],[7,'white'],[4,'#ee1456']]) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.arc(0,0,20,0,2*Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      for (let i=0;i<4;i++) {
+        ctx.moveTo(0,13);
+        ctx.lineTo(0,29);
+        ctx.rotate(Math.PI/2);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  const viewport = $('viewport');
+  const zoom = $('zoom');
+  const toggle = full => {
+    viewport.classList.toggle('full',full);
+    zoom.textContent = full ? 'Fit image' : 'Actual size';
+    zoom.setAttribute('aria-pressed',String(full));
+    if (full) viewport.scrollTo(x-viewport.clientWidth/2,y-viewport.clientHeight/2);
+  };
+  canvas.onclick = zoom.onclick = () => toggle(!viewport.classList.contains('full'));
+  $('imageSize').textContent = w+' × '+h+(point ? '  ·  Ring marks the target' : '');
+  $('inspection').hidden = false;
+  toggle(false);
+}
+
+async function display(data,version) {
   const {phase, label, detail, image, round, ticket} = data;
   const context = [target.value ? target.selectedOptions[0].text : '',mode(),round ? 'Step '+round : ''].filter(Boolean).join(' · ');
   const result = [label, detail].filter(Boolean).join('\n');
   if (phase === 'done') {
     reveal(phase,mode() === 'preview' ? 'Preview' : 'Result',context,result);
+    if (image) await inspectImage(image,data.point,version);
+    if (version !== generation) return;
     remember(result);
     ready();
     if (speak && result) api('speak',{text:result.slice(0,900)}).catch(error => status(error.message,'error'));
@@ -239,16 +296,15 @@ function display(data) {
   }
   if (!ticket || !['approve','share'].includes(phase)) throw new Error('Invalid review response.');
   const share = phase === 'share';
-  if (share && !image?.startsWith('data:image/jpeg;base64,')) throw new Error('Screenshot unavailable.');
-  pending = {ticket,phase};
+
   status(share ? 'Review before sharing' : 'Waiting for approval','busy');
   reveal(phase,share ? 'Share this window?' : 'Approve this step?',context,result);
-  if (share) {
-    $('capture').src = image;
-    $('capture').hidden = false;
-  }
+  if (share || image || data.point) await inspectImage(image,data.point,version);
+  if (version !== generation) return;
+  pending = {ticket,phase};
   choice('Cancel',stop);
   choice(share ? 'Send to '+names[provider.vendor] : 'Run step',() => run(true),true);
+  $('review').scrollIntoView({block:'start'});
 }
 
 async function run(advance=false) {
@@ -263,7 +319,7 @@ async function run(advance=false) {
   status(state?.phase === 'share' ? 'Waiting for model…' : state ? 'Running step…' : 'Preparing command…','busy');
   try {
     const data = await api(advance ? 'advance' : 'start',payload);
-    if (generation === version) display(data);
+    if (generation === version) await display(data,version);
   } catch (error) {
     if (generation === version) fault(error);
   } finally {
@@ -293,7 +349,7 @@ async function stop() {
   finally { if (generation === version) {busy = false; updateControls();} }
 }
 $('stop').onclick = stop;
-$('dismiss').onclick = () => { if (pending) stop(); else { resetCard(); ready(); goal.focus(); } };
+$('dismiss').onclick = () => { if (pending || busy) stop(); else { resetCard(); ready(); goal.focus(); } };
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !settings.open && !e.repeat) stop();
 });
@@ -343,3 +399,9 @@ updateControls();
 ready();
 refresh();
 poll();
+
+// Stop work when the app window closes. A reload reattaches during the grace period.
+window.addEventListener('pagehide', () => {
+  fetch('/api/detach', {method:'POST', credentials:'omit', keepalive:true,
+    headers:{'Content-Type':'application/json','X-OpenDive':token},body:'{}'}).catch(()=>{});
+});

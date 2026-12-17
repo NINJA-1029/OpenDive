@@ -30,6 +30,19 @@ func number(s string) int { n, _ := strconv.Atoi(s); return n }
 func localCommand(raw string) (Action, bool) {
 	raw = strings.TrimSpace(raw)
 	s := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+	// Desktop speech recognition can append punctuation to a phrase.
+	// Never strip punctuation from dictated text or a standalone period key.
+	if !strings.HasPrefix(s, "type ") && !strings.HasSuffix(s, " .") && !strings.HasSuffix(s, "+.") {
+		s = strings.TrimSuffix(s, ".")
+	}
+	if strings.HasPrefix(s, "scroll ") {
+		for i, word := range strings.Fields("one two three four five six seven eight nine ten eleven twelve") {
+			if strings.HasSuffix(s, " "+word) {
+				s = strings.TrimSuffix(s, word) + strconv.Itoa(i+1)
+				break
+			}
+		}
+	}
 	if key, ok := shortcuts[s]; ok {
 		return Action{Kind: "press", Key: key}, true
 	}

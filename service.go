@@ -92,6 +92,7 @@ type service struct {
 	app         engine
 	audio       audioState
 	last        atomic.Int64
+	detached    atomic.Bool
 }
 
 func (s *service) stop(key bool) {
@@ -114,7 +115,16 @@ func (s *service) status() any {
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
 	switch op {
 	case "status":
+		s.detached.Store(false)
 		return s.status(), nil
+	case "detach":
+		s.detached.Store(true)
+		s.stop(false)
+		time.AfterFunc(4*time.Second, func() {
+			if s.detached.Load() {
+				s.quit()
+			}
+		})
 	case "voice":
 		s.audio.start(s.ctx, true, "")
 	case "speak":
@@ -225,7 +235,7 @@ func main() {
 	}
 	go s.monitor()
 	go watchTalk(ctx, func() {
-		if time.Now().Unix()-s.last.Load() < 8 {
+		if !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
 			s.audio.start(ctx, true, "")
 		}
 	})

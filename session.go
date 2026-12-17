@@ -22,13 +22,19 @@ type request struct {
 	Text     string   `json:"text"`
 }
 
+type marker struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
 type reply struct {
-	Phase  string `json:"phase"`
-	Ticket string `json:"ticket,omitempty"`
-	Label  string `json:"label"`
-	Detail string `json:"detail"`
-	Image  string `json:"image,omitempty"`
-	Round  int    `json:"round"`
+	Point  *marker `json:"point,omitempty"`
+	Phase  string  `json:"phase"`
+	Ticket string  `json:"ticket,omitempty"`
+	Label  string  `json:"label"`
+	Detail string  `json:"detail"`
+	Image  string  `json:"image,omitempty"`
+	Round  int     `json:"round"`
 }
 
 type task struct {
@@ -227,6 +233,10 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
+		if a.Kind == "scroll" && a.X == 0 && a.Y == 0 {
+			a.X = 500
+			a.Y = 500
+		}
 		t.next = a
 	case "approve":
 		return e.execute(ctx, t)
@@ -242,7 +252,7 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 	}
 	label := describe(a)
 	if t.Mode == "preview" {
-		return reply{Phase: "done", Label: label, Detail: "Preview only. No input sent."}, nil
+		return reviewedStep(t, "done", label, "Preview only. No input sent."), nil
 	}
 	if a.Kind != "open" {
 		if err := e.target(t); err != nil {
@@ -258,7 +268,7 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 				return reply{}, err
 			}
 		}
-		return reply{Phase: "done", Label: label, Detail: "Follow this step in " + t.target.Title + ". No input sent."}, nil
+		return reviewedStep(t, "done", label, "Follow this step in "+t.target.Title+". No input sent."), nil
 	}
 	if t.Mode == "background" && (a.Kind == "drag" || strings.Contains(a.Key, "+")) {
 		return reply{}, errors.New("use Drive for dragging or a multi-key shortcut")
@@ -267,7 +277,20 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 	if a.Kind == "open" {
 		detail = "Launch the Windows application."
 	}
-	return reply{Phase: "approve", Label: label, Detail: detail}, nil
+	return reviewedStep(t, "approve", label, detail), nil
+}
+
+func reviewedStep(t *task, phase, label, detail string) reply {
+	a := t.next
+	out := reply{Phase: phase, Label: label, Detail: detail}
+	if t.model {
+		switch a.Kind {
+		case "click", "right", "double", "drag", "scroll", "move":
+			out.Image = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(t.frame)
+			out.Point = &marker{a.X, a.Y}
+		}
+	}
+	return out
 }
 
 func (e *engine) execute(ctx context.Context, t *task) (reply, error) {

@@ -24,7 +24,7 @@
   <main>
     <section id="home">
       <div class="hero">
-        <svg aria-hidden="true" id="wave" viewBox="0 0 390 104" preserveAspectRatio="none">
+        <svg aria-hidden="true" id="wave" viewBox="0 -16 390 140" preserveAspectRatio="none">
           <defs>
             <linearGradient id="ink">
               <stop stop-color="#5586ff" stop-opacity="0"/>
@@ -38,7 +38,7 @@
         <h1>New command</h1>
         <p>Choose a window and tell OpenDive what to do.</p>
       </div>
-      <form id="work">
+      <form id="work" autocomplete="off">
         <div id="composer">
           <div class="target">
             <label for="window" data-icon="window">Target</label>
@@ -64,8 +64,8 @@
           <div class="tiles">
             <label><input type="radio" name="mode" value="preview" checked><strong data-icon="eye">Preview</strong><span>See the plan only</span></label>
             <label><input type="radio" name="mode" value="guide"><strong data-icon="pointer">Guide</strong><span>Show where to act</span></label>
-            <label><input type="radio" name="mode" value="drive"><strong data-icon="mouse">Drive</strong><span>Control in front</span></label>
-            <label><input type="radio" name="mode" value="background"><strong data-icon="layers">Background</strong><span>Keep your focus</span></label>
+            <label><input type="radio" name="mode" value="drive"><strong data-icon="mouse">Drive</strong><span>Use mouse and keys</span></label>
+            <label><input type="radio" name="mode" value="background"><strong data-icon="layers">Background</strong><span>Stay in your app</span></label>
           </div>
         </fieldset>
       </form>
@@ -73,7 +73,15 @@
         <div class="row top"><h2 id="step"></h2><button id="dismiss" data-icon="x" aria-label="Dismiss"></button></div>
         <p id="scope"></p>
         <div id="prose"></div>
-        <img id="capture" hidden alt="Selected window before sharing">
+        <div id="inspection" hidden>
+          <div id="viewport" tabindex="0" aria-label="Window image">
+            <canvas id="capture" role="img" aria-label="Selected window"></canvas>
+          </div>
+          <div class="row top">
+            <span class="caption" id="imageSize"></span>
+            <button id="zoom" aria-pressed="false">Actual size</button>
+          </div>
+        </div>
         <div class="row" id="decisions"></div>
       </section>
     </section>
@@ -90,7 +98,7 @@
     </div>
   </footer>
   <dialog id="preferences" aria-labelledby="prefsTitle">
-    <form id="prefs">
+    <form id="prefs" autocomplete="off">
       <div class="row top">
         <h2 id="prefsTitle">Model &amp; voice</h2>
         <button id="cancel" type="button" data-icon="x" aria-label="Close settings"></button>
