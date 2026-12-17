@@ -71,6 +71,58 @@ async function api(route, body={}, timeout=90000) {
 
 let provider = {vendor:'offline', model:'', endpoint:'', key:''};
 let speak = false;
+let voiceActive = false, voiceChanging = false, allowCloud = false, autoFloat = true;
+const tag = crypto.randomUUID().replaceAll('-','').slice(0,16);
+
+function voiceUI(state={}) {
+  const active = !!state.active;
+  const changed = active !== voiceActive;
+  voiceActive = active;
+  document.body.dataset.voice = active ? state.phase : 'Idle';
+  $('assistant').setAttribute('aria-pressed', String(active));
+  $('voiceLabel').textContent = active ? 'Stop listening' : 'Start listening';
+  $('float').hidden = !active;
+  $('greeting').textContent = active ? state.phase+'…' : 'How can I help?';
+  $('voiceAnswer').hidden = !state.reply;
+  $('voiceAnswer').textContent = state.reply || '';
+  const remote = allowCloud && !['offline','local'].includes(provider.vendor);
+  $('voiceHintMain').textContent = active ?
+    (remote ? 'Voice text shared with '+names[provider.vendor]+' · ' : 'Local listening · ')+'Say “stop listening” to end.' :
+    (remote ? 'Voice text sharing is on. Nearby speech may be sent to '+names[provider.vendor]+'.' :
+      'Speak naturally or type below. You can interrupt me anytime.');
+  if (changed) {
+    if (!active) document.title='OpenDive';
+    $('work').hidden = active;
+    if(active) {resetCard(); status('Voice active · Automatic local commands','busy');}
+    else ready();
+    updateControls();
+  }
+}
+async function minimizeVoice() {
+  try { await api('island',{text:tag},4000); }
+  catch { if(voiceActive) status('Voice active · Minimize the window to work in another app'); }
+}
+$('float').onclick=minimizeVoice;
+$('assistant').onclick=async()=>{
+  if (voiceChanging || pending || busy || offline) return;
+  const enabled=!voiceActive;
+  voiceChanging=true;
+  const version=++generation;
+  updateControls();
+  try {
+    if(enabled) {
+      document.title='OpenDive '+tag;
+      await new Promise(resolve=>setTimeout(resolve,120));
+      if(version!==generation)return;
+    }
+    const chosen = provider.vendor==='local' || allowCloud ? provider : {vendor:'offline'};
+    await api('assistant',{enabled,text:tag,provider:chosen,cloud:allowCloud},5000);
+    if(version!==generation)return;
+    voiceUI({active:enabled,phase:'Starting'});
+    if (enabled && autoFloat) await minimizeVoice();
+  } catch (error) { if(version===generation) fault(error); }
+  finally {voiceChanging=false;updateControls();}
+};
 let whisper = 'http://127.0.0.1:8080/v1';
 let custom = {instructions:'',speed:'balanced'};
 function preferences(){ return custom; }
@@ -95,13 +147,14 @@ function status(text, state='ready') {
   document.body.dataset.state = state;
 }
 function ready() {
-  status(provider.vendor === 'offline' ? 'Ready · Offline commands' : 'Ready · '+names[provider.vendor]);
+  status('Ready');
 }
 function buttonText(id,text) {
   $(id).lastChild.textContent = text;
 }
 function updateControls() {
-  const locked = busy || !!pending || offline;
+  const locked = busy || !!pending || offline || voiceActive || voiceChanging;
+  $('assistant').disabled = busy || !!pending || offline || voiceChanging || listening || studio.handsfree;
   for (const el of $('work').elements) el.disabled = locked;
   $('submit').disabled = locked || (listening && !studio.handsfree);
   $('settings').disabled = locked;
@@ -217,6 +270,8 @@ function configureVendor() {
   const remote = vendor !== 'offline';
   const current = vendor === provider.vendor;
   $('online').hidden = !remote;
+  $('cloudGroup').hidden = local || !remote;
+  $('cloudVoice').checked = current && allowCloud;
   $('offlineHint').hidden = remote;
   $('model').required = remote && vendor!=='codex';
   $('keyField').hidden = vendor==='codex';
@@ -233,6 +288,7 @@ $('vendor').onchange = configureVendor;
 $('settings').onclick = () => {
   $('vendor').value = provider.vendor;
   $('speak').checked = speak;
+  $('autoFloat').checked = autoFloat;
   $('whisper').value = whisper;
   $('speed').value = custom.speed;
   $('instructions').value = custom.instructions;
@@ -249,7 +305,9 @@ $('prefs').onsubmit = e => {
   whisper = $('whisper').value.trim();
   custom = {instructions:$('instructions').value.trim(),speed:$('speed').value};
   studio.controls();
-  buttonText('engine',names[provider.vendor]);
+  autoFloat = $('autoFloat').checked;
+  allowCloud = !$('cloudGroup').hidden && $('cloudVoice').checked;
+  voiceUI();
   settings.close();
   resetCard();
   ready();
@@ -386,7 +444,7 @@ async function dismissReview() {
   catch(error) { if(version===generation){cancelLocal(); fault(error);} }
 }
 function cancelLocal(all=false) {
-  if (all) studio.reset();
+  if (all) {studio.reset();voiceUI();}
   client = null;
   generation++;
   pending = null;
@@ -424,6 +482,7 @@ async function poll() {
     failures = 0;
     if (data.stopped && version === generation) cancelLocal(true);
     studio.sync(data, version===generation);
+    if (!voiceChanging && version===generation) voiceUI(data.assistant);
     const active = !!data.listening;
     if (listening !== active) {
       listening = active;
@@ -452,7 +511,7 @@ async function poll() {
       return;
     }
   }
-  setTimeout(poll,1000);
+  setTimeout(poll, voiceActive && !document.hidden ? 300 : 1000);
 }
 
 document.addEventListener('DOMContentLoaded', () => {

@@ -1,0 +1,394 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+// The continuous session owns its own microphone, turn and playback. No browser
+// timer, screenshot, review ticket or MCP capability enters this path.
+type companion struct {
+	mu      sync.Mutex
+	current *conversation
+	state   voiceStatus
+}
+
+type voiceStatus struct {
+	Active bool   `json:"active"`
+	Phase  string `json:"phase"`
+	Reply  string `json:"reply"`
+}
+
+func (c *companion) status() voiceStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state
+}
+func (c *companion) stop() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	active := c.current != nil
+	if active {
+		c.current.cancel()
+	}
+	c.current = nil
+	c.state = voiceStatus{}
+	return active
+}
+func (c *companion) update(v *conversation, phase, reply string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.current != v {
+		return
+	}
+	c.state = voiceStatus{true, phase, reply}
+}
+
+type voiceEvent struct {
+	kind, text string
+	turn       uint64
+}
+type conversation struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	events  chan voiceEvent
+	act     func(context.Context, Action) error
+	answer  func(context.Context, string, string) (string, error)
+	say     func(context.Context, string) error
+	publish func(string, string)
+	settle  time.Duration
+}
+
+func (v *conversation) send(e voiceEvent) {
+	select {
+	case v.events <- e:
+	case <-v.ctx.Done():
+	}
+}
+
+func (s *service) startAssistant(r request) error {
+	if s.detached.Load() {
+		return errors.New("reopen the console first")
+	}
+	p := r.Provider
+	if p.Vendor != "offline" && p.Vendor != "" && (p.Vendor == "local" || r.Cloud) {
+		if err := checkProvider(p); err != nil {
+			return err
+		}
+	} else {
+		p = Provider{Vendor: "offline"}
+	}
+	if s.stream.Status().Active || s.hands.running() {
+		return errors.New("stop Live sharing and wake-word dictation first")
+	}
+	s.activity.mu.Lock()
+	defer s.activity.mu.Unlock()
+	if s.activity.running != "" {
+		return errors.New("finish the pending review first")
+	}
+	c := &s.assistant
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.current != nil {
+		return errors.New("voice is already running")
+	}
+	s.audio.halt()
+	ctx, cancel := context.WithCancel(s.ctx)
+	v := &conversation{ctx: ctx, cancel: cancel, events: make(chan voiceEvent, 32), act: voiceAction, say: speak, settle: 350 * time.Millisecond}
+	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
+	if p.Vendor != "offline" {
+		v.answer = func(ctx context.Context, q, prior string) (string, error) { return voiceAnswer(ctx, p, q, prior) }
+	}
+	c.current = v
+	c.state = voiceStatus{true, "Starting", ""}
+	go func() {
+		defer cancel()
+		go func() {
+			err := conversationSpeech(ctx, func(kind, text string) { v.send(voiceEvent{kind: kind, text: text}) })
+			if ctx.Err() == nil {
+				msg := "The microphone stopped. Start again to reconnect."
+				if err != nil {
+					msg = err.Error()
+				}
+				v.send(voiceEvent{kind: "error", text: msg})
+			}
+		}()
+		problem := v.loop()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.current == v {
+			c.current = nil
+			c.state = voiceStatus{Reply: problem}
+		}
+	}()
+	return nil
+}
+
+var privateSpeech = regexp.MustCompile(`(?i)\b(pass[ -]?(word|code|phrase)|pin|otp|one[ -]?time|verification|security code|secret|token|api[ -]?key|private|sensitive|credentials?|login|sign in|bank(ing)?|account|card|cvv|payment|pay|transfer|purchase|buy|social security|aadhaar|passport|address|phone|e-?mail|clipboard|medical|health record|salary|tax|messages?|inbox|contacts?|screenshot|screen|files?|documents?|upload|share|send|delete|remove|format disk|terminal|powershell|command prompt)\b|@|https?://|[a-z0-9_-]{24,}|(\d[ .-]*){4,}|((zero|one|two|three|four|five|six|seven|eight|nine)[ ,-]+){3}(zero|one|two|three|four|five|six|seven|eight|nine)\b`)
+
+func privateText(s string) bool {
+	return len(s) > 2400 || privateSpeech.MatchString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0
+}
+func normalizedSpeech(s string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
+}
+func voiceIntent(raw string) (Action, string, bool) {
+	text := strings.TrimSpace(raw)
+	if cmd, ok := wakeCommand(text); ok {
+		text = cmd
+	}
+	for _, prefix := range []string{"please ", "can you ", "could you ", "please "} {
+		if strings.HasPrefix(strings.ToLower(text), prefix) {
+			text = strings.TrimSpace(text[len(prefix):])
+		}
+	}
+	switch normalizedSpeech(text) {
+	case "turn it up", "volume up", "turn up the volume", "louder":
+		return Action{Kind: "media", Key: "louder"}, "Volume up.", true
+	case "turn it down", "volume down", "turn down the volume", "quieter":
+		return Action{Kind: "media", Key: "quieter"}, "Volume down.", true
+	case "play pause", "pause music", "resume music", "toggle playback":
+		return Action{Kind: "media", Key: "toggle"}, "Done.", true
+	case "next track", "next song":
+		return Action{Kind: "media", Key: "next"}, "Done.", true
+	case "previous track", "previous song":
+		return Action{Kind: "media", Key: "back"}, "Done.", true
+	case "time", "what time is it", "what is the time", "tell me the time":
+		return Action{}, time.Now().Format("It's 3:04 PM."), true
+	case "date", "what day is it", "what is the date", "what s the date", "today s date":
+		return Action{}, time.Now().Format("Today is Monday, January 2."), true
+	case "hello", "hi", "hey", "hello opendive":
+		return Action{}, "I'm listening. How can I help?", true
+	case "help", "what can you do":
+		return Action{}, "Try opening Calculator, scrolling down, or asking a question. Say stop listening to end the session.", true
+	}
+	if !strings.HasPrefix(strings.ToLower(text), "type ") {
+		text = strings.TrimRight(text, "!?")
+	}
+	a, known := localCommand(text)
+	if !known {
+		return Action{}, "", false
+	}
+	if validate(a, false) == nil {
+		switch a.Kind {
+		case "open":
+			switch a.Text {
+			case "notepad", "calculator", "paint", "clock":
+				return a, "Opened " + a.Text + ".", true
+			}
+		case "scroll":
+			return a, "Done.", true
+		case "type":
+			return a, "Typed in Notepad.", true
+		case "press":
+			switch a.Key {
+			case "ctrl+tab", "ctrl+shift+tab", "ctrl+t", "ctrl+=", "ctrl+-", "ctrl+0", "pagedown", "pageup":
+				return a, "Done.", true
+			}
+		}
+	}
+	return Action{}, "That step needs the console.", true
+}
+
+const privacyReply = "I skipped that for privacy."
+
+func (v *conversation) respond(ctx context.Context, q, prior string) string {
+	if privateText(q) || privateText(prior) {
+		return privacyReply
+	}
+	a, reply, known := voiceIntent(q)
+	if known {
+		if a.Kind != "" {
+			if ctx.Err() != nil {
+				return ""
+			}
+			if err := v.act(ctx, a); err != nil {
+				return "I couldn't do that here. Check the active app."
+			}
+		}
+		return reply
+	}
+	if v.answer == nil {
+		return "I can run local commands. For questions, connect a model in Settings."
+	}
+	answer, err := v.answer(ctx, q, prior)
+	if err != nil {
+		return "I couldn't get a reply. Check your model settings."
+	}
+	if privateText(answer) {
+		return privacyReply
+	}
+	return answer
+}
+
+// Only this loop changes the active turn. Cancellation stops the underlying
+// process/request and the sequence check discards late completions as well.
+func (v *conversation) loop() string {
+	var seq uint64
+	var interrupt context.CancelFunc
+	var pending, current, prior, echo, phase string
+	var until, echoUntil time.Time
+	var timer *time.Timer
+	var deadline <-chan time.Time
+	disarm := func() {
+		if timer != nil {
+			timer.Stop()
+		}
+		deadline = nil
+	}
+	arm := func(d time.Duration) { disarm(); timer = time.NewTimer(d); deadline = timer.C }
+	cancel := func() {
+		seq++
+		if interrupt != nil {
+			interrupt()
+			interrupt = nil
+		}
+		disarm()
+	}
+	defer cancel()
+	set := func(state, text string) { phase = state; v.publish(state, text) }
+	listen := func() {
+		if phase == "Speaking" {
+			echoUntil = time.Now().Add(900 * time.Millisecond)
+		}
+		if _, _, local := voiceIntent(current); phase == "Thinking" && current != "" && !local && v.answer != nil && !privateText(current) {
+			prior = current
+			until = time.Now().Add(45 * time.Second)
+		}
+		cancel()
+		set("Hearing", "")
+		arm(15 * time.Second)
+	}
+	for {
+		select {
+		case <-v.ctx.Done():
+			return ""
+		case <-deadline:
+			disarm()
+			if phase == "Hearing" || pending == "" {
+				pending = ""
+				set("Listening", "")
+				continue
+			}
+			cancel()
+			current, pending = pending, ""
+			if time.Now().After(until) {
+				prior = ""
+			}
+			set("Thinking", "")
+			ctx, stop := context.WithTimeout(v.ctx, 45*time.Second)
+			interrupt = stop
+			go func(n uint64, q, contextText string) {
+				defer stop()
+				result := v.respond(ctx, q, contextText)
+				v.send(voiceEvent{"answer", result, n})
+			}(seq, current, prior)
+		case e := <-v.events:
+			if v.ctx.Err() != nil {
+				return ""
+			}
+			switch e.kind {
+			case "ready":
+				set("Listening", "")
+			case "error":
+				return e.text
+			case "start", "partial", "final", "empty":
+				// During playback wait for the first non-echo hypothesis. A headset
+				// remains preferable on machines without acoustic echo cancellation.
+				if e.kind == "start" {
+					if phase != "Speaking" {
+						listen()
+					}
+					continue
+				}
+				if e.kind == "empty" {
+					if phase == "Hearing" {
+						pending = ""
+						disarm()
+						set("Listening", "")
+					}
+					continue
+				}
+				words := normalizedSpeech(e.text)
+				if words == "" {
+					continue
+				}
+				if words != "stop" && words != "stop listening" && words != "cancel" && (phase == "Speaking" || time.Now().Before(echoUntil)) && strings.Contains(" "+echo+" ", " "+words+" ") {
+					continue
+				}
+				if e.kind == "partial" {
+					if phase != "Hearing" {
+						listen()
+					}
+					continue
+				}
+				cmd := e.text
+				if rest, ok := wakeCommand(cmd); ok {
+					cmd = rest
+				}
+				switch normalizedSpeech(cmd) {
+				case "stop listening", "go to sleep", "turn off microphone", "end session":
+					return ""
+				case "stop", "cancel", "never mind", "nevermind", "quiet", "pause", "forget that":
+					cancel()
+					pending, current, prior, echo = "", "", "", ""
+					set("Listening", "")
+					continue
+				}
+				if phase != "Hearing" {
+					listen()
+				}
+				if privateText(cmd) {
+					pending = "private"
+				} else if pending != "private" {
+					if strings.HasPrefix(strings.ToLower(cmd), "actually ") {
+						pending = ""
+						cmd = cmd[len("actually "):]
+					}
+					pending = strings.TrimSpace(pending + " " + cmd)
+					if privateText(pending) {
+						pending = "private"
+					}
+				}
+				set("Finishing", "")
+				arm(v.settle)
+			case "answer":
+				if e.turn != seq || phase != "Thinking" {
+					continue
+				}
+				if e.text == privacyReply {
+					prior = ""
+				} else if _, _, local := voiceIntent(current); !local && v.answer != nil {
+					prior = briefContext(current + " / " + e.text)
+					until = time.Now().Add(45 * time.Second)
+				} else {
+					prior = ""
+				}
+				current = ""
+				cancel()
+				echo = normalizedSpeech(e.text)
+				set("Speaking", e.text)
+				ctx, stop := context.WithCancel(v.ctx)
+				interrupt = stop
+				go func(n uint64, text string) {
+					defer stop()
+					if err := v.say(ctx, text); err != nil {
+						text = "Playback unavailable. " + text
+					}
+					v.send(voiceEvent{"spoken", text, n})
+				}(seq, e.text)
+			case "spoken":
+				if e.turn != seq || phase != "Speaking" {
+					continue
+				}
+				echoUntil = time.Now().Add(1200 * time.Millisecond)
+				set("Listening", e.text)
+			}
+		}
+	}
+}

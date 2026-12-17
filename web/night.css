@@ -1,0 +1,83 @@
+:root {
+  color-scheme: dark;
+  --ink:#f0f4fa; --muted:#a5afc0; --accent:#88f2d2; --line:#ffffff1c;
+  --wash:#70f3ca14; --glass:rgba(22,27,37,.77);
+  color:var(--ink); background:#0b0d13;
+}
+body {
+  min-height:100vh;
+  background:radial-gradient(ellipse at 32% 12%,#18483f42,transparent 43%),
+             radial-gradient(ellipse at 79% 20%,#43358439,transparent 48%);
+}
+header,footer {background:#0b0d13a3;backdrop-filter:blur(24px)}
+header .bar {min-height:66px}
+.identity {font-size:20px}
+.identity img {width:30px;height:30px}
+nav button, #settings {border-radius:24px;font-weight:500}
+#settings {gap:8px;padding:9px 13px}
+#engine {padding:0;border:0}
+main {width:min(92%,800px);padding:clamp(20px,4vh,52px) 0 82px}
+.hero {text-align:center;padding:4px 0 26px;isolation:isolate}
+.hero h1 {font-size:clamp(30px,4.5vw,42px);font-weight:550;letter-spacing:-.045em}
+.hero p {font-size:14px;margin-top:8px}
+#wave {width:100%;height:96px;right:0;top:-9px;opacity:.65;pointer-events:none}
+#voicePill {
+  position:relative;display:inline-flex;align-items:center;
+  background:linear-gradient(175deg,#171d25db,#05060bf5);
+  box-shadow:0 8px 34px #0007,inset 0 1px 0 #ffffff17,0 0 26px #70f3ca0d;
+  border:1px solid #ffffff26;backdrop-filter:blur(16px);
+  border-radius:40px;margin:6px auto 20px;overflow:hidden
+}
+#assistant {min-height:52px;gap:16px;padding:10px 23px;border-radius:36px}
+#assistant[aria-pressed=true] {color:#ffafbf}
+#float {border-left:1px solid var(--line);padding:8px 15px;border-radius:0}
+.meters {height:29px;display:flex;align-items:center;gap:3px}
+.meters i {width:3px;height:8px;background:var(--accent);border-radius:5px}
+.meters i:nth-child(2) {height:15px;animation-delay:-.5s}
+.meters i:nth-child(3) {height:24px;animation-delay:-.4s}
+.meters i:nth-child(4) {height:12px;animation-delay:-.1s}
+.meters i:nth-child(5) {height:20px;animation-delay:-.3s}
+.meters i:nth-child(6) {height:13px;animation-delay:-.6s}
+.meters i:nth-child(7) {height:6px;animation-delay:-.2s}
+@media(prefers-reduced-motion:no-preference){
+  [aria-pressed=true] .meters i {animation-name:pulse;animation-duration:.7s;animation-iteration-count:infinite;animation-direction:alternate}
+  @keyframes pulse {from{transform:scaleY(.4)}to{transform:scaleY(1.14)}}
+}
+body[data-voice=Thinking] .meters i {background:#bda8ff}
+body[data-voice=Speaking] .meters i {background:#81ccff}
+#voiceAnswer {margin:24px auto 0;max-width:620px;padding:19px 23px;background:var(--glass);border:1px solid var(--line);border-radius:18px;line-height:1.6;font-size:17px;color:var(--ink);overflow-wrap:anywhere}
+#composer,#review,dialog,#entries,.panel,.tiles label {
+  border-color:var(--line);background:var(--glass);box-shadow:0 12px 36px #0002;backdrop-filter:blur(26px)
+}
+#composer:focus-within {border-color:#77ecc888;box-shadow:0 0 0 3px #69dcb10c}
+.target {border-color:var(--line)}
+button:hover:not(:disabled),.tiles label:hover {background:#ffffff0c}
+input,select,.target select,#watchGoal,#viewport,#instructions,#adjust input,#adjust select,kbd,#wav,.tag {
+  background:#ffffff09;border-color:var(--line);color:var(--ink)
+}
+select option {background:#171c26}
+#mic,.liveOptions button,#running,.tag.on {background:var(--wash);color:var(--accent)}
+#examples button {border-color:var(--line)}
+#examples button:hover {color:var(--accent);border-color:#88f2d258}
+textarea::placeholder,input::placeholder {color:#929caf}
+textarea {min-height:82px;font-size:18px}
+.actions {padding:10px 18px 16px}
+.primary {color:#08221c;background:var(--accent);box-shadow:none}
+.primary:hover:not(:disabled) {background:#adffe4}
+#modes {margin-top:26px}
+.tiles label:has(:checked){border-color:#88f2d29c;box-shadow:none}
+.tiles input {accent-color:var(--accent)}
+#stop,#liveError {color:#ff9db2}
+#stop:hover:not(:disabled),#studio button.end,#mic[aria-pressed=true],#studio button.end:hover {background:#ff66881c;color:#ffa4bb}
+.led {background:var(--accent);box-shadow:0 0 0 4px var(--wash)}
+dialog {background:#141923f7;max-height:90vh}
+dialog::backdrop {background:#03050baf;backdrop-filter:blur(8px)}
+#prefs label.check {display:flex;gap:9px}
+#prefs p {font-size:13px}
+#prefs input[type=checkbox] {flex-shrink:0}
+@media(max-width:520px){
+  #settings {padding:8px}
+  #voicePill {margin-top:0}
+  .hero {padding-bottom:20px}
+  .hero p {font-size:13px}
+}

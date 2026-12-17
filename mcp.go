@@ -182,7 +182,7 @@ func (m mcpMessage) success(result map[string]any) *mcpResponse {
 	return &mcpResponse{RPC: "2.0", ID: m.id, Result: result}
 }
 
-func mcpIdentity() map[string]any { return map[string]any{"name": "OpenDive", "version": "0.2.0"} }
+func mcpIdentity() map[string]any { return map[string]any{"name": "OpenDive", "version": "0.3.0"} }
 
 func (m mcpMessage) toolResult(value any, frame []byte, err error) *mcpResponse {
 	var text string

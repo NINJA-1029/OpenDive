@@ -136,7 +136,11 @@ func codexPlanner(parent context.Context, model string, task, jpeg []byte) (Acti
 	}
 	ctx, cancel := context.WithTimeout(parent, 88*time.Second)
 	defer cancel()
-	return runCodexPlanner(ctx, exec.CommandContext(ctx, binary, codexArgs(model)...), task, jpeg)
+	args := codexArgs(model)
+	if len(jpeg) == 0 {
+		args = append(args[:len(args)-4], "--", "-")
+	}
+	return runCodexPlanner(ctx, exec.CommandContext(ctx, binary, args...), task, jpeg)
 }
 
 func runCodexPlanner(ctx context.Context, cmd *exec.Cmd, task, jpeg []byte) (Action, error) {
@@ -148,14 +152,18 @@ func runCodexPlanner(ctx context.Context, cmd *exec.Cmd, task, jpeg []byte) (Act
 		return Action{}, errors.New("Cannot create a temporary directory for Codex")
 	}
 	defer os.RemoveAll(dir)
-	if err = os.WriteFile(filepath.Join(dir, "window.jpg"), jpeg, 0600); err != nil {
-		return Action{}, errors.New("Could not prepare the temporary Codex image")
+	rules := conversationRules
+	if len(jpeg) > 0 {
+		rules = visionRules
+		if err = os.WriteFile(filepath.Join(dir, "window.jpg"), jpeg, 0600); err != nil {
+			return Action{}, errors.New("Could not prepare the temporary Codex image")
+		}
 	}
 	cmd.Dir = dir
 	cmd.Env = codexEnv()
 	cmd.WaitDelay = time.Second
 	hideVisionConsole(cmd)
-	cmd.Stdin = strings.NewReader(visionRules + "\nUse only the attached image and this task JSON. Return a single plain JSON object without tool calls.\n" + string(task))
+	cmd.Stdin = strings.NewReader(rules + "\nUse only the supplied context and this task JSON. Return a single plain JSON object without tool calls.\n" + string(task))
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		return Action{}, errCodexFailure

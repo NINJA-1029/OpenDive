@@ -88,6 +88,8 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	assistant   companion
+	island      islandHost
 	raw         effects
 	stream      windowStream
 	watch       watcher
@@ -104,7 +106,7 @@ type service struct {
 }
 
 func (s *service) stop(key bool) {
-	active := s.stream.Status().Active
+	active := s.assistant.stop() || s.stream.Status().Active
 	s.endStream()
 	active = s.hands.stop() || active
 	active = s.dismiss(false) || active
@@ -120,6 +122,7 @@ func (s *service) status() any {
 	v := map[string]any{"listening": a.listening, "transcript": a.transcript, "voiceError": a.problem, "stopped": a.stopped}
 	a.transcript, a.problem, a.stopped = "", "", false
 	a.mu.Unlock()
+	v["assistant"] = s.assistant.status()
 	v["stream"] = s.stream.Status()
 	v["watch"] = s.watch.status()
 	v["handsfree"] = s.hands.running()
@@ -137,7 +140,25 @@ func (s *service) status() any {
 }
 
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
+	if s.assistant.status().Active {
+		switch op {
+		case "voice", "speak", "stream", "handsfree", "start", "watch", "connect":
+			return nil, errors.New("pause the voice assistant first")
+		}
+	}
 	switch op {
+	case "assistant":
+		if !r.Enabled {
+			s.assistant.stop()
+			break
+		}
+		_ = s.island.bind(r.Text)
+		return struct{}{}, s.startAssistant(r)
+	case "island":
+		if !s.assistant.status().Active {
+			return nil, errors.New("start voice first")
+		}
+		return struct{}{}, s.island.minimize(r.Text)
 	case "status":
 		s.detached.Store(false)
 		return s.status(), nil
@@ -169,7 +190,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	case "dismiss":
 		s.dismiss(false)
 	case "voice":
-		if s.hands.running() {
+		if s.hands.running() || s.assistant.status().Active {
 			return nil, errors.New("turn off hands-free listening first")
 		}
 		s.audio.start(s.ctx, true, "")
@@ -279,7 +300,7 @@ func (s *service) monitor() {
 				s.disconnect()
 				s.watch.stop()
 			}
-			if now.Unix()-s.last.Load() > 100 {
+			if now.Unix()-s.last.Load() > 100 && !(s.assistant.status().Active && s.island.alive()) {
 				s.quit()
 				return
 			}
@@ -314,10 +335,11 @@ func main() {
 		showError("OpenDive could not open a browser. Install Microsoft Edge or set a default browser.")
 		cancel()
 	}
+	go s.island.run(ctx, s)
 	go s.monitor()
 	go watchPushToTalk(ctx, s)
 	go watchTalk(ctx, func() {
-		if s.hands.running() {
+		if s.hands.running() || s.assistant.status().Active {
 			return
 		}
 		if !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {

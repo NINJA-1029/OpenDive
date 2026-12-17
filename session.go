@@ -14,6 +14,7 @@ import (
 )
 
 type request struct {
+	Cloud        bool     `json:"cloud"`
 	Context      string   `json:"context"`
 	FPS          int      `json:"fps"`
 	After        uint64   `json:"after"`

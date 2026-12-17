@@ -7,6 +7,7 @@
   <link rel="icon" href="logo.svg">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="live.css">
+  <link rel="stylesheet" href="night.css">
   <script defer src="app.js"></script>
   <script defer src="live.js"></script>
 </head>
@@ -20,7 +21,7 @@
         <button id="activity" data-icon="history">Activity</button>
       </nav>
       <button id="settings" title="Model and voice settings" aria-label="Model and voice settings">
-        <span id="engine" data-icon="chip">Offline</span><span data-icon="tune"></span>
+        <span data-icon="tune"></span><span id="engine">Settings</span>
       </button>
     </div>
   </header>
@@ -38,8 +39,16 @@
             </linearGradient>
           </defs>
         </svg>
-        <h1>New command</h1>
-        <p>Choose a window and tell OpenDive what to do.</p>
+        <div id="voicePill">
+          <button id="assistant" type="button" aria-pressed="false">
+            <span class="meters" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span id="voiceLabel">Start listening</span>
+          </button>
+          <button id="float" type="button" hidden data-icon="compact" aria-label="Minimize to island" title="Minimize to island"></button>
+        </div>
+        <h1 id="greeting">How can I help?</h1>
+        <p id="voiceHintMain">Speak naturally or type below. You can interrupt me anytime.</p>
+        <p id="voiceAnswer" role="status" hidden></p>
       </div>
       <form id="work" autocomplete="off">
         <div id="composer">
@@ -48,7 +57,7 @@
             <select id="window" aria-label="Target window"><option value="">Choose a window</option></select>
             <button type="button" id="refresh" data-icon="refresh" aria-label="Refresh windows" title="Refresh windows"></button>
           </div>
-          <textarea id="prompt" aria-label="Command" spellcheck="false" maxlength="1800" rows="3" placeholder="Type a command or use your microphone…" required></textarea>
+          <textarea id="prompt" aria-label="Command" spellcheck="false" maxlength="1800" rows="3" placeholder="What would you like to do?" required></textarea>
           <div class="row actions">
             <button id="mic" type="button" data-icon="mic">Dictate</button>
             <button type="button" id="wav" data-icon="file" aria-label="Transcribe WAV with local Whisper" title="Transcribe WAV with local Whisper"></button>
@@ -64,7 +73,7 @@
           <button type="button">Press Ctrl+S</button>
         </div>
         <fieldset id="modes">
-          <legend>Control mode</legend>
+          <legend>Console mode</legend>
           <div class="tiles">
             <label><input type="radio" name="mode" value="preview" checked><strong data-icon="eye">Preview</strong><span>See the plan only</span></label>
             <label><input type="radio" name="mode" value="guide"><strong data-icon="pointer">Guide</strong><span>Show where to act</span></label>
@@ -150,7 +159,7 @@
             </form>
           </section>
           <section class="panel" id="voicePanel">
-            <div class="row top"><h2 data-icon="mic">Hands-free voice</h2><span id="voiceBadge" class="tag">Off</span></div>
+            <div class="row top"><h2 data-icon="mic">Wake-word dictation</h2><span id="voiceBadge" class="tag">Off</span></div>
             <p id="voiceHint">Say “OpenDive” followed by a command. Say “OpenDive stop” to interrupt. Speech recognition runs on this PC.</p>
             <label class="check"><input type="checkbox" id="autosubmit">Send voice commands for review</label>
             <button id="listenButton">Start listening</button>
@@ -186,10 +195,12 @@
   <dialog id="preferences" aria-labelledby="prefsTitle">
     <form id="prefs" autocomplete="off">
       <div class="row top">
-        <h2 id="prefsTitle">Model &amp; voice</h2>
+        <h2 id="prefsTitle">Settings</h2>
         <button id="cancel" type="button" data-icon="x" aria-label="Close settings"></button>
       </div>
-      <label>Command engine
+      <label class="check"><input type="checkbox" id="autoFloat" checked>Minimize to the island when listening starts</label>
+      <p>Voice runs local commands automatically, even in Console Preview. Anyone nearby can speak. Say “stop listening” or press Esc to turn it off.</p>
+      <label>AI connection
         <select id="vendor">
           <option value="offline">Offline commands</option>
           <option value="local">Local vision model</option>
@@ -211,10 +222,14 @@
         </datalist>
         <p id="codexHint" hidden>Uses the signed-in codex.exe on your PATH. Leave model ID blank to use its default. Images are temporarily written to disk.</p>
         <label id="keyField"><span id="keyLabel">API key</span><input type="password" id="secret" autocomplete="off" spellcheck="false"></label>
+        <div id="cloudGroup">
+          <label class="check"><input type="checkbox" id="cloudVoice">Use this provider for spoken questions</label>
+          <p>Unrecognized commands and nearby speech can be sent as text with recent context. Filtering can miss private details. Leave off for local commands only.</p>
+        </div>
         <p>Keys stay in memory for this session. Examine screenshots before sharing. With live sharing on, changed frames may be sent automatically. Provider fees may apply.</p>
       </div>
       <p id="offlineHint">No key needed. Try “next tab”, “zoom in”, “open calculator” or “click 500 500”. Points range from 0 to 1000 across the window. In Guide, try “arrow 100 100 850 850”, “circle 500 500 80”, “highlight 200 200 650 650” or “point 500 500 Save”.</p>
-      <label class="check"><input type="checkbox" id="speak">Speak replies aloud</label>
+      <label class="check"><input type="checkbox" id="speak">Speak console replies aloud</label>
       <p>Hold Ctrl + Alt + V or toggle with Ctrl + Alt + Space. Review your transcript before submitting. Esc stops all work.</p>
       <details id="personalize">
         <summary>Instructions &amp; action speed</summary>
@@ -231,7 +246,7 @@
         <label>Whisper API base URL<input type="url" id="whisper" value="http://127.0.0.1:8080/v1" required></label>
         <p>The audio file button sends a WAV file to your local Whisper server. It must be running on this PC.</p>
       </details>
-      <button class="primary" type="submit">Save for this session</button>
+      <button class="primary" type="submit">Save settings</button>
     </form>
   </dialog>
 </body>

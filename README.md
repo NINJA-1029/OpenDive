@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml/badge.svg)](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml)
 
-OpenDive 0.1.0 is a portable desktop assistant for Windows 10 and 11 on x64. Speak or type a command, check its destination, and decide whether to run it. Common commands work offline. A vision model can answer questions about a window or propose the next step in a longer task.
+OpenDive 0.3.0 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
 ## Get started
 
@@ -14,7 +14,33 @@ OpenDive 0.1.0 is a portable desktop assistant for Windows 10 and 11 on x64. Spe
 
 The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. Closing the page signals shutdown after a short reload grace period. If the browser crashes, shutdown follows about 100 seconds after the last connection.
 
-## Modes
+## Continuous assistant
+
+Choose **Start listening** once. The console minimizes into a translucent, always-on-top island on Windows. Wait for **Listening**, then speak normally. No wake word is required. Click the island to reopen the console. The square ends the session. You can disable automatic minimization in **Settings**. Keep the browser window open while working in other apps.
+
+| Say | Result |
+| --- | --- |
+| “Open Calculator”, “Open Notepad”, “Open Paint”, “Open Clock” | Launch a built-in application |
+| “Type hello there” | Enter text in a focused Notepad edit control |
+| “Scroll down two”, “page up” | Navigate the active supported browser or Notepad |
+| “Next tab”, “new tab”, “zoom in”, “reset zoom” | Control the active Chrome, Edge, Brave or Firefox window |
+| “Volume down”, “next track”, “toggle playback” | Send a Windows volume or media key |
+| “What time is it?”, “What day is it?” | Get a local spoken answer |
+| “Cancel” or “never mind” | Interrupt the turn and clear follow-up context |
+| “Stop listening” or “go to sleep” | End the voice session |
+
+A short pause groups speech fragments. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Ask a follow-up within 45 seconds to use recent conversational context. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.
+
+**Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
+
+### Spoken questions and privacy
+
+- For conversation, open **Settings** and select a local OpenAI-compatible model that can return JSON, or configure a provider and enable **Use this provider for spoken questions**. API keys and these preferences last for this session. A local endpoint may itself forward requests depending on its configuration.
+- Speech recognition and synthesis use Windows desktop speech. The assistant sends no microphone audio to a model. With a model enabled for voice, unmatched phrases and recent context can go to that provider as text. This can include nearby conversations. Fees may apply.
+- A local filter skips common credential, financial and personal data patterns. It can miss sensitive details or block harmless requests. Avoid confidential conversations while listening. End the session before handling private information.
+- Windows needs a microphone, a desktop speech language pack and Windows PowerShell with System.Speech. Check desktop microphone permissions if recognition fails. A managed computer may block PowerShell or compilation of the speech callbacks.
+
+## Console modes
 
 | Mode | Behavior |
 | --- | --- |
@@ -38,23 +64,25 @@ The interface opens in a Microsoft Edge or Chrome app window. A current default 
 
 Use one command at a time. Coordinates range from 0 to 1000 across the entire window, including the frame. The center is 500 500. Scroll accepts 1 through 12 notches. Typing supports one line up to 1,000 Unicode characters. Check the effect of shortcuts in the target app.
 
-## Voice
+## Dictation and Live
 
-Click **Dictate** or press **Ctrl+Alt+Space** for one utterance. Wait for the listening state, speak, then review the transcript before submitting. Use **Model & voice** at the top right for spoken replies. Dictation and playback use the installed Windows desktop speech components through Windows PowerShell. They need an installed speech pack and appropriate audio devices. If the shortcut is taken, use the microphone button. Check desktop microphone permissions if listening fails.
+In **Live**, start a selected window stream at 1–5 FPS. Watch with AI can share changed frames automatically up to 60 times per run. Enabling MCP lets trusted clients read the shared window and request actions through `OpenDive.exe mcp`. Pairing temporarily writes a token in the user cache under `OpenDive/session.json`. Disconnect to revoke it. Wake-word dictation in Live requires “OpenDive” before each command.
+
+Click **Dictate** or press **Ctrl+Alt+Space** for one utterance. Wait for the listening state, speak, then review the transcript before submitting. Use **Settings** at the top right for spoken replies. Dictation and playback use the installed Windows desktop speech components through Windows PowerShell. They need an installed speech pack and appropriate audio devices. If the shortcut is taken, use the microphone button. Check desktop microphone permissions if listening fails.
 
 ## Screen questions and multistep tasks
 
-1. Choose the engine at the top right. Enter an available vision model ID for OpenAI, Anthropic, Google Gemini or OpenRouter and its API key. For a local server choose **Local** and provide an OpenAI-compatible HTTP loopback base such as `http://127.0.0.1:11434/v1` or `http://127.0.0.1:1234/v1`. Load a model that accepts images and emits JSON.
+1. Choose a provider in **Settings**. Enter an available vision model ID for OpenAI, Anthropic, Google Gemini or OpenRouter and its API key. For a local server choose **Local** and provide an OpenAI-compatible HTTP loopback base such as `http://127.0.0.1:11434/v1` or `http://127.0.0.1:1234/v1`. Load a model that accepts images and emits JSON.
 2. Select a visible window and ask a question such as “Which tab contains the font settings?” Recognized offline commands always take the local path.
 3. Check the image and destination before sharing. **Actual size** lets you inspect details. Sending shares the displayed JPEG, your request and prior actions in that task. The selected service may charge for requests. Audio stays on the device.
 4. For a proposed pointer action, inspect the target ring. Verify the exact text, keys or destination before approving any action. Drive and Background take a new local capture before model actions to detect large changes. They offer a new image for review after each step, for up to eight actions. Reviews expire after three minutes.
 
 ## Limits and privacy
 
-- App settings, API keys, images and activity stay in session memory. OpenDive writes no task log. Do not share your local session URL. The browser and your chosen provider have their own storage policies.
-- No automatic redaction. Keep sensitive information out of view. Never ask the assistant to enter passwords or approve payments. Standard password edits are checked before typing. Custom fields and small visual changes may evade detection.
-- Only one selected window is captured on demand. Minimized, elevated, protected or GPU-rendered apps may be unavailable or produce incomplete images. Refresh and reselect after resizing. A posted message does not prove the target accepted it.
-- This version does not include continuous audio/video streaming, unattended execution, an MCP server, or a general shell. Responses and positioning depend on the selected model. Always review the proposed action.
+- Settings, API keys and activity are kept in session memory. The optional Codex CLI vision integration uses a temporary image file. OpenDive writes no task log. Do not share your local session URL. The browser and your chosen provider have their own storage policies.
+- Screenshots have no automatic redaction. Keep sensitive information out of view. Never ask the assistant to enter passwords or approve payments. Standard password edits are checked before typing. Custom fields and small visual changes may evade detection.
+- A live stream captures one selected window. Console vision captures on demand. Minimized, elevated, protected or GPU-rendered apps may be unavailable or produce incomplete images. Refresh and reselect after resizing. A posted message does not prove the target accepted it.
+- Model accuracy varies. Review Console actions and shared images carefully. OpenDive provides no general shell.
 
 ## Build and verify
 

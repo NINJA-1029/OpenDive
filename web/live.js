@@ -34,10 +34,11 @@ const studio = (() => {
   }
   function controls() {
     const on = active();
-    const locked = offline || changing || busy || !!pending;
+    const locked = offline || changing || busy || !!pending || voiceActive || voiceChanging;
     const watching = !!watcher.active;
     const model = provider.vendor!=='offline';
     const badges = [on && 'Live',watching && 'AI',handsfree && 'Mic',connected && 'MCP'].filter(Boolean);
+    $('assistant').disabled = offline || changing || busy || !!pending || voiceChanging || listening || handsfree || on;
     $('running').textContent = badges.join(' · ');
     $('running').hidden = !badges.length;
     $('running').disabled = busy || !!pending;
