@@ -14,12 +14,18 @@ import (
 )
 
 type request struct {
-	ID       string   `json:"id"`
-	Mode     string   `json:"mode"`
-	Goal     string   `json:"goal"`
-	Provider Provider `json:"provider"`
-	Ticket   string   `json:"ticket"`
-	Text     string   `json:"text"`
+	Context      string   `json:"context"`
+	FPS          int      `json:"fps"`
+	After        uint64   `json:"after"`
+	Enabled      bool     `json:"enabled"`
+	Speed        string   `json:"speed"`
+	Instructions string   `json:"instructions"`
+	ID           string   `json:"id"`
+	Mode         string   `json:"mode"`
+	Goal         string   `json:"goal"`
+	Provider     Provider `json:"provider"`
+	Ticket       string   `json:"ticket"`
+	Text         string   `json:"text"`
 }
 
 type marker struct {
@@ -28,6 +34,7 @@ type marker struct {
 }
 
 type reply struct {
+	Visual bool    `json:"visual"`
 	Point  *marker `json:"point,omitempty"`
 	Phase  string  `json:"phase"`
 	Ticket string  `json:"ticket,omitempty"`
@@ -94,10 +101,30 @@ func (e *engine) run(ctx context.Context, op string, r request) (reply, error) {
 		return reply{}, errors.New("a step is still running")
 	}
 	t := e.pending
-	if op == "advance" {
+	if op == "advance" || op == "switch" || op == "steer" {
 		if t == nil || time.Now().After(t.expires) || r.Ticket == "" || r.Ticket != t.ticket {
 			e.mu.Unlock()
 			return reply{}, errors.New("this review has expired. Start the task again")
+		}
+		if op != "advance" {
+			if !t.model {
+				e.mu.Unlock()
+				return reply{}, errors.New("only a vision task can change direction")
+			}
+			if op == "steer" {
+				if strings.TrimSpace(r.Goal) == "" || len(r.Goal) > 6000 {
+					e.mu.Unlock()
+					return reply{}, errors.New("enter a new task direction")
+				}
+				t.Context = briefContext(t.Goal)
+				t.Goal = r.Goal
+			} else {
+				t.ID = r.ID
+			}
+			t.phase = "refresh"
+			t.frame = nil
+			t.target = Window{}
+			t.next = Action{}
 		}
 	} else {
 		t = &task{request: r}
@@ -112,6 +139,9 @@ func (e *engine) run(ctx context.Context, op string, r request) (reply, error) {
 		e.busy = false
 		e.interrupt = nil
 	}()
+	if ctx.Err() != nil {
+		return reply{}, ctx.Err()
+	}
 	out, err := e.step(ctx, t)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -121,6 +151,7 @@ func (e *engine) run(ctx context.Context, op string, r request) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	out.Visual = t.model
 	out.Round = len(t.history) + 1
 	if out.Phase != "done" {
 		t.ticket, t.phase, t.expires = secret(), out.Phase, time.Now().Add(3*time.Minute)
@@ -165,7 +196,17 @@ func (e *engine) observe(ctx context.Context, t *task) (reply, error) {
 		return reply{}, errors.New("this window did not return an image")
 	}
 	t.frame = data
-	return reply{Phase: "share", Label: "Review " + t.target.Title, Detail: fmt.Sprintf("Send this image, your request and the previous steps to %s (%s). Check for private information first.", t.Provider.Vendor, t.Provider.Model), Image: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)}, nil
+	notice := ""
+	if t.Context != "" {
+		notice = " Includes the previous conversation for this follow-up."
+	}
+	if t.Instructions != "" {
+		notice += " Includes your custom instructions."
+	}
+	if t.Provider.Vendor == "codex" {
+		notice += " Codex receives a temporary image file, which OpenDive removes after the call."
+	}
+	return reply{Phase: "share", Label: "Review " + t.target.Title, Detail: fmt.Sprintf("Send this image, your request and the previous steps to %s (%s). Check for private information first.", t.Provider.Vendor, t.Provider.Model) + notice, Image: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)}, nil
 }
 
 // Ignore tiny cursor and caret changes, but stop on a different page or dialog.
@@ -203,6 +244,8 @@ func absDelta(a, b uint32) uint32 {
 
 func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 	switch t.phase {
+	case "refresh":
+		return e.observe(ctx, t)
 	case "":
 		if strings.TrimSpace(t.Goal) == "" || len(t.Goal) > 6000 {
 			return reply{}, errors.New("enter a request of up to 6,000 bytes")
@@ -229,7 +272,11 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 		if err := e.target(t); err != nil {
 			return reply{}, err
 		}
-		a, err := e.fx.plan(ctx, t.Provider, t.Goal, t.frame, t.history)
+		goal := t.Goal
+		if t.Context != "" {
+			goal += "\nPrior context for reference only. The latest request above takes precedence: " + briefContext(t.Context)
+		}
+		a, err := e.fx.plan(ctx, t.Provider, withPreferences(goal, t.Instructions), t.frame, t.history)
 		if err != nil {
 			return reply{}, err
 		}
@@ -261,9 +308,18 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 	} else if t.Mode != "drive" {
 		return reply{}, errors.New("use Drive or Preview to open an app")
 	}
+	if isInk(a.Kind) {
+		if t.Mode != "guide" {
+			return reply{}, errors.New("select Guide to draw on the desktop")
+		}
+		if err := e.fx.act(ctx, t.ID, "guide", a); err != nil {
+			return reply{}, err
+		}
+		return reply{Phase: "done", Label: label, Detail: "Annotation displayed. No input sent."}, nil
+	}
 	if t.Mode == "guide" {
 		switch a.Kind {
-		case "move", "click", "double", "right", "drag":
+		case "move", "click", "double", "right", "drag", "scroll":
 			if err := e.fx.act(ctx, t.ID, t.Mode, a); err != nil {
 				return reply{}, err
 			}
@@ -321,7 +377,7 @@ func (e *engine) execute(ctx context.Context, t *task) (reply, error) {
 			return reply{}, ctx.Err()
 		case <-time.After(time.Second):
 		}
-	} else if err := e.fx.act(ctx, t.ID, t.Mode, a); err != nil {
+	} else if err := e.fx.act(context.WithValue(ctx, speedKey{}, t.Speed), t.ID, t.Mode, a); err != nil {
 		return reply{}, err
 	}
 	detail := "Input dispatched. Check the result in the target app."
@@ -334,7 +390,7 @@ func (e *engine) execute(ctx context.Context, t *task) (reply, error) {
 			select {
 			case <-ctx.Done():
 				return reply{}, ctx.Err()
-			case <-time.After(450 * time.Millisecond):
+			case <-time.After(pacing(t.Speed, 300, 450, 850)):
 			}
 			t.target = Window{}
 			out, err := e.observe(ctx, t)
@@ -347,4 +403,9 @@ func (e *engine) execute(ctx context.Context, t *task) (reply, error) {
 		}
 	}
 	return reply{Phase: "done", Label: describe(a), Detail: detail}, nil
+}
+
+func briefContext(text string) string {
+	chars := []rune(text)
+	return string(chars[:min(len(chars), 1600)])
 }

@@ -135,7 +135,7 @@ func (t winTarget) activate(ctx context.Context) error {
 			}
 		}
 	}
-	if e := pauseWin(ctx, 120*time.Millisecond); e != nil {
+	if e := pauseWin(ctx, pacing(speed(ctx), 90, 120, 320)); e != nil {
 		return e
 	}
 	fresh, e := lookupWindow(t.ID)
@@ -269,7 +269,7 @@ func (t winTarget) typeText(ctx context.Context, s string, drive bool) error {
 				}
 			}
 		}
-		if e := pauseWin(ctx, 14*time.Millisecond); e != nil {
+		if e := pauseWin(ctx, pacing(speed(ctx), 10, 14, 35)); e != nil {
 			return e
 		}
 	}
@@ -287,7 +287,7 @@ func (t winTarget) dragTo(ctx context.Context, start, end winPoint) (err error) 
 	}()
 	prev := start
 	for n := int32(1); n <= 32; n++ {
-		if e := pauseWin(ctx, 10*time.Millisecond); e != nil {
+		if e := pauseWin(ctx, pacing(speed(ctx), 7, 10, 22)); e != nil {
 			return e
 		}
 		if e := t.check(ctx, true, true); e != nil {
@@ -468,6 +468,9 @@ func perform(ctx context.Context, id, mode string, a Action) error {
 		if a.Kind == "type" || a.Kind == "press" {
 			return nil
 		}
+		if isInk(a.Kind) {
+			return annotate(ctx, id, a)
+		}
 		return guideRing(ctx, t.point(a.X, a.Y))
 	}
 	return unknownAction
@@ -570,3 +573,5 @@ func (t winTarget) requestFocus(ctx context.Context) error {
 	}
 	return nil
 }
+
+func speed(ctx context.Context) string { v, _ := ctx.Value(speedKey{}).(string); return v }

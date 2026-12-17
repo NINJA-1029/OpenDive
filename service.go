@@ -6,10 +6,12 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,6 +88,12 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	raw         effects
+	stream      windowStream
+	watch       watcher
+	hands       ear
+	link        connector
+	activity    activity
 	ctx         context.Context
 	quit        context.CancelFunc
 	host, token string
@@ -96,7 +104,10 @@ type service struct {
 }
 
 func (s *service) stop(key bool) {
-	active := s.app.stop()
+	active := s.stream.Status().Active
+	s.endStream()
+	active = s.hands.stop() || active
+	active = s.dismiss(false) || active
 	if (s.audio.halt() || active) && key {
 		s.audio.mu.Lock()
 		s.audio.stopped = true
@@ -106,9 +117,22 @@ func (s *service) stop(key bool) {
 func (s *service) status() any {
 	a := &s.audio
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	v := map[string]any{"listening": a.listening, "transcript": a.transcript, "voiceError": a.problem, "stopped": a.stopped}
 	a.transcript, a.problem, a.stopped = "", "", false
+	a.mu.Unlock()
+	v["stream"] = s.stream.Status()
+	v["watch"] = s.watch.status()
+	v["handsfree"] = s.hands.running()
+	v["mcp"] = s.link.active()
+	v["tasks"] = s.activity.list("")
+	s.activity.mu.Lock()
+	if s.activity.review != nil {
+		v["client"] = s.activity.review
+		s.activity.review = nil
+	}
+	v["pulse"] = s.activity.pulse
+	s.activity.pulse = ""
+	s.activity.mu.Unlock()
 	return v
 }
 
@@ -125,7 +149,29 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 				s.quit()
 			}
 		})
+	case "stream":
+		s.endStream()
+		return struct{}{}, s.stream.Start(s.ctx, s.raw, r.ID, r.FPS)
+	case "unstream":
+		s.endStream()
+	case "frame":
+		return s.frame(r.After), nil
+	case "watch":
+		return struct{}{}, s.startWatch(r)
+	case "unwatch":
+		s.watch.stop()
+	case "handsfree":
+		s.handsFree(r.Enabled)
+	case "connect":
+		return struct{}{}, s.connect(r)
+	case "clear":
+		s.activity.clear()
+	case "dismiss":
+		s.dismiss(false)
 	case "voice":
+		if s.hands.running() {
+			return nil, errors.New("turn off hands-free listening first")
+		}
 		s.audio.start(s.ctx, true, "")
 	case "speak":
 		if strings.TrimSpace(r.Text) != "" {
@@ -137,8 +183,9 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 			wins = []Window{}
 		}
 		return map[string]any{"windows": wins}, err
-	case "start", "advance":
-		return s.app.run(ctx, op, r)
+	case "start", "advance", "switch", "steer":
+		out, _, err := s.taskStep(ctx, op, r, "")
+		return out, err
 	case "stop":
 		s.stop(false)
 	case "quit":
@@ -162,6 +209,10 @@ func (s *service) handler() http.Handler {
 			http.Error(w, "Invalid host", 403)
 			return
 		}
+		if r.Method == "POST" && r.URL.Path == "/client" {
+			s.bridge(w, r)
+			return
+		}
 		if r.Method == "GET" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			static.ServeHTTP(w, r)
 			return
@@ -173,6 +224,22 @@ func (s *service) handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		enc := json.NewEncoder(w)
+		if r.URL.Path == "/api/wav" {
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLocalWave))
+			if err != nil {
+				w.WriteHeader(400)
+				enc.Encode(map[string]string{"error": "WAV file too large"})
+				return
+			}
+			transcript, err := transcribeLocal(r.Context(), r.Header.Get("X-Whisper-Endpoint"), data)
+			if err != nil {
+				w.WriteHeader(400)
+				enc.Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			enc.Encode(map[string]string{"text": transcript})
+			return
+		}
 		var input request
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
 		d.DisallowUnknownFields()
@@ -207,6 +274,11 @@ func (s *service) monitor() {
 			}
 			was = down
 			s.app.expire()
+			s.expireTask()
+			if !s.stream.Status().Active && (s.link.active() || s.watch.status().Active) {
+				s.disconnect()
+				s.watch.stop()
+			}
 			if now.Unix()-s.last.Load() > 100 {
 				s.quit()
 				return
@@ -216,6 +288,13 @@ func (s *service) monitor() {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := runMCP(context.Background(), os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	initDesktop()
 	sock, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -225,7 +304,9 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &service{ctx: ctx, quit: cancel, host: sock.Addr().String(), token: secret()}
-	s.app.fx = effects{listWindows, capture, planVision, perform}
+	s.raw = effects{listWindows, capture, planVision, perform}
+	s.app.fx = s.raw
+	s.app.fx.capture = func(ctx context.Context, id string) ([]byte, error) { return s.stream.Snapshot(ctx, s.raw, id) }
 	s.last.Store(time.Now().Unix())
 	server := http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 20 * time.Second, WriteTimeout: 100 * time.Second, MaxHeaderBytes: 16384}
 	go func() { defer cancel(); _ = server.Serve(sock) }()
@@ -234,7 +315,11 @@ func main() {
 		cancel()
 	}
 	go s.monitor()
+	go watchPushToTalk(ctx, s)
 	go watchTalk(ctx, func() {
+		if s.hands.running() {
+			return
+		}
 		if !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
 			s.audio.start(ctx, true, "")
 		}

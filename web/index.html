@@ -6,7 +6,9 @@
   <title>OpenDive</title>
   <link rel="icon" href="logo.svg">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="live.css">
   <script defer src="app.js"></script>
+  <script defer src="live.js"></script>
 </head>
 <body>
   <header>
@@ -14,6 +16,7 @@
       <div class="identity"><img src="logo.svg" width="34" height="34" alt="">OpenDive</div>
       <nav aria-label="Pages">
         <button id="console" aria-current="page" data-icon="command">Console</button>
+        <button id="live" data-icon="live">Live</button>
         <button id="activity" data-icon="history">Activity</button>
       </nav>
       <button id="settings" title="Model and voice settings" aria-label="Model and voice settings">
@@ -48,6 +51,7 @@
           <textarea id="prompt" aria-label="Command" spellcheck="false" maxlength="1800" rows="3" placeholder="Type a command or use your microphone…" required></textarea>
           <div class="row actions">
             <button id="mic" type="button" data-icon="mic">Dictate</button>
+            <button type="button" id="wav" data-icon="file" aria-label="Transcribe WAV with local Whisper" title="Transcribe WAV with local Whisper"></button>
             <span class="hint" id="micHint"></span>
             <button type="submit" id="submit" class="primary"><span id="submitText">Preview</span><span data-icon="arrow"></span></button>
           </div>
@@ -82,8 +86,88 @@
             <button id="zoom" aria-pressed="false">Actual size</button>
           </div>
         </div>
+        <div id="redirect" hidden>
+          <details id="adjust">
+            <summary>Change the goal or window</summary>
+            <div class="row"><input type="text" id="direction" maxlength="1800" placeholder="New instructions" aria-label="New instructions"><button id="steer">Replan</button></div>
+            <div class="row"><select id="newTarget" aria-label="New target"></select><button id="switch">Switch window</button></div>
+          </details>
+        </div>
         <div class="row" id="decisions"></div>
       </section>
+    </section>
+    <section id="studio" hidden>
+      <div class="row top">
+        <h1>Live window</h1>
+        <button id="compact" data-icon="compact" aria-pressed="false">Compact</button>
+      </div>
+      <div id="liveGrid">
+        <div class="screenCol">
+          <section class="panel" id="monitor">
+            <div class="target">
+              <label for="source" data-icon="window">Source</label>
+              <select id="source" aria-label="Live window"><option value="">Choose a window</option></select>
+              <button id="rescan" data-icon="refresh" aria-label="Refresh live windows" title="Refresh windows"></button>
+            </div>
+            <div id="stage">
+              <div id="waiting">
+                <span data-icon="live"></span>
+                <strong id="stageTitle">No screen shared</strong>
+                <span id="stageDetail">Choose a window to preview it here.</span>
+              </div>
+              <img id="frame" alt="Live view of the selected window" hidden>
+            </div>
+            <div id="telemetry" class="row">
+              <strong id="indicator">Idle</strong><span id="changes">0 changes</span><span id="updated"></span>
+            </div>
+            <div class="row captureTools">
+              <label for="fps">Capture rate</label>
+              <select id="fps"><option value="1">1 FPS</option><option value="2" selected>2 FPS</option><option value="3">3 FPS</option><option value="4">4 FPS</option><option value="5">5 FPS</option></select>
+              <button id="streamButton" class="primary">Start stream</button>
+            </div>
+          </section>
+          <div id="response" class="panel" hidden>
+            <div class="row top"><h2>Live insight</h2><span id="responseTime" class="caption"></span></div>
+            <p id="insight" aria-live="polite"></p>
+          </div>
+          <p id="sharing" class="caption">Frames stay on this device until you enable sharing.</p>
+          <p id="liveError" role="alert" hidden></p>
+        </div>
+        <div class="liveOptions">
+          <section class="panel" id="modelPanel">
+            <div class="row top"><h2 data-icon="eye">Watch with AI</h2><span id="watchBadge" class="tag">Off</span></div>
+            <p id="watchHint"></p>
+            <button id="chooseModel" data-icon="tune">Choose a model</button>
+            <form id="watchForm" autocomplete="off" hidden>
+              <label for="watchGoal">What should I look for?</label>
+              <textarea id="watchGoal" spellcheck="false" maxlength="1200" rows="2" placeholder="Tell me when the build finishes." required></textarea>
+              <label class="check"><input type="checkbox" id="watchGuide">Point to suggestions on screen</label>
+              <p id="watchTerms"></p>
+              <div class="row">
+                <button type="submit" id="watchButton">Start watching</button>
+                <button type="button" id="unwatch" class="end" hidden>Stop AI</button>
+              </div>
+            </form>
+          </section>
+          <section class="panel" id="voicePanel">
+            <div class="row top"><h2 data-icon="mic">Hands-free voice</h2><span id="voiceBadge" class="tag">Off</span></div>
+            <p id="voiceHint">Say “OpenDive” followed by a command. Say “OpenDive stop” to interrupt. Speech recognition runs on this PC.</p>
+            <label class="check"><input type="checkbox" id="autosubmit">Send voice commands for review</label>
+            <button id="listenButton">Start listening</button>
+          </section>
+          <section class="panel" id="bridgePanel">
+            <div class="row top"><h2 data-icon="link">MCP clients</h2><span id="bridgeBadge" class="tag">Off</span></div>
+            <p id="bridgeHint">Allow connected clients to see live frames and task results, and request actions. Only enable this for trusted clients.</p>
+            <label for="clientMode">Client mode</label>
+            <select id="clientMode"><option value="preview">Preview</option><option value="guide">Guide</option><option value="drive">Drive</option><option value="background">Background</option></select>
+            <button id="bridgeButton">Enable access</button>
+            <details>
+              <summary>Connect a client</summary>
+              <p>Set the server command to the full path of <code>OpenDive.exe</code> and the argument to <code>mcp</code>. Keep this app open while connected.</p>
+            </details>
+          </section>
+        </div>
+      </div>
     </section>
     <section id="log" hidden>
       <div class="row top"><h1>Activity</h1><button id="clear" data-icon="trash">Clear history</button></div>
@@ -94,9 +178,11 @@
   <footer>
     <div class="bar">
       <span class="led" aria-hidden="true"></span><span role="status" id="status">Connecting…</span>
-      <button id="stop" data-icon="stop" title="Stop current task">Stop <kbd>Esc</kbd></button>
+      <button id="running" hidden aria-label="View live connections"></button>
+      <button id="stop" data-icon="stop" title="Stop all active work">Stop <kbd>Esc</kbd></button>
     </div>
   </footer>
+  <input type="file" id="wavFile" accept=".wav,audio/wav" hidden>
   <dialog id="preferences" aria-labelledby="prefsTitle">
     <form id="prefs" autocomplete="off">
       <div class="row top">
@@ -108,6 +194,8 @@
           <option value="offline">Offline commands</option>
           <option value="local">Local vision model</option>
           <option value="openai">OpenAI</option>
+          <option value="responses">OpenAI Responses</option>
+          <option value="codex">Codex CLI</option>
           <option value="anthropic">Anthropic</option>
           <option value="gemini">Google Gemini</option>
           <option value="openrouter">OpenRouter</option>
@@ -115,13 +203,34 @@
       </label>
       <div id="online">
         <label>Vision model ID<input type="text" id="model" autocomplete="off"></label>
-        <label id="server">Local API base URL<input type="url" id="endpoint" autocomplete="off" placeholder="http://127.0.0.1:11434/v1"></label>
-        <label><span id="keyLabel">API key</span><input type="password" id="secret" autocomplete="off" spellcheck="false"></label>
-        <p>Keys stay in memory for this session. Review each screenshot before sending it with your task to the selected provider. Provider fees may apply.</p>
+        <label id="server">Local API base URL<input type="url" id="endpoint" autocomplete="off" list="localServers" placeholder="http://127.0.0.1:11434/v1"></label>
+        <datalist id="localServers">
+          <option value="http://127.0.0.1:11434/v1">Ollama</option>
+          <option value="http://127.0.0.1:1234/v1">LM Studio</option>
+          <option value="http://127.0.0.1:8000/v1">vLLM</option>
+        </datalist>
+        <p id="codexHint" hidden>Uses the signed-in codex.exe on your PATH. Leave model ID blank to use its default. Images are temporarily written to disk.</p>
+        <label id="keyField"><span id="keyLabel">API key</span><input type="password" id="secret" autocomplete="off" spellcheck="false"></label>
+        <p>Keys stay in memory for this session. Examine screenshots before sharing. With live sharing on, changed frames may be sent automatically. Provider fees may apply.</p>
       </div>
-      <p id="offlineHint">No key needed. Try “next tab”, “zoom in”, “open calculator” or “click 500 500”. Points range from 0 to 1000 across the window. Choose a vision model for other tasks.</p>
+      <p id="offlineHint">No key needed. Try “next tab”, “zoom in”, “open calculator” or “click 500 500”. Points range from 0 to 1000 across the window. In Guide, try “arrow 100 100 850 850”, “circle 500 500 80”, “highlight 200 200 650 650” or “point 500 500 Save”.</p>
       <label class="check"><input type="checkbox" id="speak">Speak replies aloud</label>
-      <p>Press Ctrl + Alt + Space to toggle dictation. Review the transcript, then submit. Press Esc to stop.</p>
+      <p>Hold Ctrl + Alt + V or toggle with Ctrl + Alt + Space. Review your transcript before submitting. Esc stops all work.</p>
+      <details id="personalize">
+        <summary>Instructions &amp; action speed</summary>
+        <label>Instructions for your model<textarea id="instructions" rows="3" placeholder="Explain each step in plain English" maxlength="1200"></textarea></label>
+        <p>Included in model requests. Leave out sensitive details.</p>
+        <label>Action speed<select id="speed">
+          <option value="fast">Fast</option>
+          <option value="balanced" selected>Balanced</option>
+          <option value="deliberate">Deliberate</option>
+        </select></label>
+      </details>
+      <details id="audioSettings">
+        <summary>Local WAV transcription</summary>
+        <label>Whisper API base URL<input type="url" id="whisper" value="http://127.0.0.1:8080/v1" required></label>
+        <p>The audio file button sends a WAV file to your local Whisper server. It must be running on this PC.</p>
+      </details>
       <button class="primary" type="submit">Save for this session</button>
     </form>
   </dialog>

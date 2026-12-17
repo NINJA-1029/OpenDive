@@ -29,6 +29,9 @@ func number(s string) int { n, _ := strconv.Atoi(s); return n }
 // Only an entire recognized phrase bypasses the model. Literal text keeps case and spacing.
 func localCommand(raw string) (Action, bool) {
 	raw = strings.TrimSpace(raw)
+	if a, ok := parseInk(raw); ok {
+		return a, true
+	}
 	s := strings.ToLower(strings.Join(strings.Fields(raw), " "))
 	// Desktop speech recognition can append punctuation to a phrase.
 	// Never strip punctuation from dictated text or a standalone period key.
@@ -59,10 +62,22 @@ func localCommand(raw string) (Action, bool) {
 		if app == "file explorer" {
 			app = "explorer"
 		}
-		switch app {
-		case "calculator", "paint", "notepad", "explorer":
+		if strings.HasPrefix(app, "https://") {
+			app = strings.TrimSpace(raw[5:])
+		} else {
+			app = strings.TrimPrefix(strings.TrimSuffix(app, " folder"), "the ")
+		}
+		if validOpenTarget(app) {
 			return Action{Kind: "open", Text: app}, true
 		}
+	}
+	switch s {
+	case "click center", "click the center", "click in the middle":
+		return Action{Kind: "click", X: 500, Y: 500}, true
+	case "scroll down a bit", "scroll down a little":
+		return Action{Kind: "scroll", Amount: 1}, true
+	case "scroll up a bit", "scroll up a little":
+		return Action{Kind: "scroll", Amount: -1}, true
 	}
 	if s == "wait" {
 		return Action{Kind: "wait"}, true
@@ -114,9 +129,7 @@ func validate(a Action, model bool) error {
 		if model {
 			return bad
 		}
-		switch a.Text {
-		case "notepad", "calculator", "paint", "explorer":
-		default:
+		if !validOpenTarget(a.Text) {
 			return bad
 		}
 	case "type":
@@ -132,7 +145,7 @@ func validate(a Action, model bool) error {
 		parts := strings.Split(a.Key, "+")
 		key := parts[len(parts)-1]
 		alt, ctrl, shift := strings.Contains(a.Key, "alt+"), strings.Contains(a.Key, "ctrl+"), strings.Contains(a.Key, "shift+")
-		if ctrl && alt && key == "space" {
+		if ctrl && alt && (key == "space" || key == "v") {
 			return bad
 		}
 		if model && ((alt && (key == "tab" || key == "space" || key == "f4")) ||
@@ -146,6 +159,16 @@ func validate(a Action, model bool) error {
 		if a.Amount == 0 || a.Amount < -12 || a.Amount > 12 {
 			return errors.New("choose a scroll distance between 1 and 12")
 		}
+	case "point", "circle", "arrow", "highlight":
+		if !inRange(a.X) || !inRange(a.Y) || !inRange(a.X2) || !inRange(a.Y2) || utf8.RuneCountInString(a.Text) > 150 || strings.IndexFunc(a.Text, unicode.IsControl) >= 0 {
+			return bad
+		}
+		if a.Kind == "circle" && (a.Amount < 1 || a.Amount > 500) {
+			return bad
+		}
+		if (a.Kind == "highlight" && (a.X == a.X2 || a.Y == a.Y2)) || (a.Kind == "arrow" && a.X == a.X2 && a.Y == a.Y2) {
+			return bad
+		}
 	case "click", "double", "right", "move", "drag":
 		if !inRange(a.X) || !inRange(a.Y) || !inRange(a.X2) || !inRange(a.Y2) {
 			return errors.New("coordinates must be between 0 and 1000")
@@ -157,6 +180,9 @@ func validate(a Action, model bool) error {
 }
 
 func describe(a Action) string {
+	if isInk(a.Kind) {
+		return inkDescription(a)
+	}
 	switch a.Kind {
 	case "open":
 		return "Open " + a.Text

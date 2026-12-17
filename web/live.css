@@ -1,0 +1,108 @@
+/* The monitor uses the same fixed-size stage whether idle or capturing. */
+body[data-page=live] main { width:min(94%, 1080px); padding-top:clamp(20px,4vh,44px); }
+#studio h1 { font-size:30px; }
+#studio h2 { font-size:17px; letter-spacing:-.02em; gap:8px; }
+#studio h2 svg { color:var(--accent); }
+#studio .top { gap:5px; }
+#compact, #rescan { color:var(--muted); }
+#compact[aria-pressed=true] { background:var(--wash); color:var(--accent); }
+#liveGrid { display:grid; grid-template-columns:minmax(0, 1.85fr) minmax(288px,1fr); gap:20px; margin-top:20px; }
+.panel {
+  background:#fff; border-radius:19px; border:1px solid #d8dfef;
+  box-shadow:0 10px 32px -20px #31477f29; overflow:hidden;
+}
+#monitor .target { padding:12px 14px 12px 18px; gap:10px; }
+#source { flex:1; }
+#rescan { padding:7px; }
+#stage {
+  background: radial-gradient(ellipse at 50% 55%, #253659, transparent 80%), #111c35;
+  height:clamp(255px,42vh,510px); display:grid; place-items:center; overflow:hidden;
+}
+#waiting { display:grid; justify-items:center; padding:16px; gap:8px; color:#c5d1e8; font-size:14px; text-align:center; }
+#waiting [data-icon] {
+  color:#adbeff; background:#a8baff16; border:1px solid #a8baff30;
+  border-radius:18px; padding:13px; margin-bottom:10px;
+}
+#waiting svg { width:30px; height:30px; stroke-width:1.4; }
+#stageTitle { color:#fff; font-size:18px; }
+#frame { width:100%; height:100%; object-fit:contain; min-height:0; min-width:0; }
+#stage:has(#frame:not([hidden])) { background:#0d1527; grid-template:100% / 100%; }
+#telemetry { padding:11px 18px; font-size:12px; color:#c1cce4; background:#192746; gap:16px; font-variant-numeric:tabular-nums; }
+#indicator { display:flex; align-items:center; gap:7px; color:#eee; }
+#indicator:before, #running:before { content:""; width:7px; height:7px; border-radius:50%; background:#8290ab; flex-shrink:0; }
+#monitor.active #indicator:before { background:#4bf0b2; box-shadow:0 0 0 4px #224553; }
+#updated { margin-left:auto; }
+.captureTools { padding:14px 18px; font-size:13px; color:var(--muted); }
+#fps { font-size:13px; padding:8px; font-weight:600; }
+#streamButton { margin-left:auto; padding:11px 18px; }
+#response { padding:17px 19px; margin-top:16px; }
+#insight { margin-top:9px; color:var(--ink); line-height:1.5; overflow-wrap:anywhere; white-space:pre-wrap; }
+#sharing, #liveError { padding:10px 6px 0; overflow-wrap:anywhere; }
+#liveError { color:#aa2341; font-size:14px; }
+.liveOptions { display:grid; gap:13px; align-content:start; }
+.liveOptions section { padding:17px 19px; }
+.liveOptions p, .liveOptions details { color:var(--muted); font-size:13px; margin-top:9px; line-height:1.5; overflow-wrap:anywhere; }
+.liveOptions summary { cursor:pointer; }
+.liveOptions button { margin-top:12px; width:100%; font-size:13px; padding:9px; background:var(--wash); color:#3045bc; }
+.liveOptions label { display:block; margin-top:12px; font-size:13px; font-weight:600; }
+#watchGoal {
+  margin-top:7px; min-height:62px; padding:10px; border:1px solid var(--line); border-radius:10px;
+  font-size:14px; line-height:1.4; background:#f9faff;
+}
+#watchGoal:focus { border-color:#92a7ff; }
+.tag { font-size:12px; font-weight:600; color:var(--muted); background:#f2f4fa; border-radius:20px; padding:4px 9px; }
+.tag.on { background:#dff8ef; color:#006146; }
+#studio button.end { color:#b31842; background:#fff0f4; box-shadow:none; }
+#studio button.end:hover { background:#ffdfe7; }
+#running { border-radius:30px; padding:6px 10px; color:#1e488d; background:var(--wash); font-size:12px; margin-left:auto; }
+#running:before { background:var(--accent); }
+#running:not([hidden]) + #stop { margin-left:6px; }
+#status { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#live.active::after { content:""; width:7px; height:7px; background:#09a177; border-radius:50%; }
+#clientMode { padding:6px 9px; font-size:13px; margin:10px 0 0 8px; }
+.liveOptions label[for=clientMode] { display:inline; }
+.liveOptions .check { font-size:13px; color:var(--muted); font-weight:500; gap:7px; }
+.check input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--accent); }
+#prefs details, #adjust { margin-top:15px; border-top:1px solid var(--line); padding-top:13px; }
+#prefs summary, #adjust summary { font-size:14px; color:var(--accent); font-weight:600; cursor:pointer; }
+#instructions, #adjust input, #adjust select { padding:10px; font:inherit; font-weight:400; font-size:14px; border:1px solid var(--line); border-radius:10px; }
+#instructions { margin-top:7px; }
+#instructions:focus { border-color:#92a7ff; }
+#adjust .row { margin-top:12px; }
+#adjust input, #adjust select { min-width:0; flex:1; }
+#adjust button { color:var(--accent); background:var(--wash); }
+#wav { padding:11px; color:var(--muted); background:#f5f7fc; }
+#studio .screenCol { min-width:0; }
+.compact[data-page=live] main { max-width:650px; padding-top:15px; }
+.compact #liveGrid { display:block; margin-top:12px; }
+.compact #stage { height:clamp(145px,28vh,300px); }
+.compact .liveOptions { margin-top:14px; }
+.compact .liveOptions .panel { padding:12px; }
+@media (max-width:840px) {
+  #liveGrid { grid-template-columns:minmax(0,1fr); gap:12px; }
+  #stage { height:clamp(190px,32vh,410px); }
+  body[data-page=live] main { max-width:640px; }
+}
+@media (max-width:520px) {
+  .identity { font-size:0; gap:0; }
+  nav { margin:auto; }
+  #monitor .target { padding:8px 10px; gap:6px; }
+  #monitor .target label { display:none; }
+  #stage { height:clamp(165px,26vh,320px); }
+  #studio h1 { font-size:24px; }
+  #monitor .captureTools, #telemetry { gap:7px; padding:11px; }
+  #telemetry { font-size:11px; }
+  .captureTools label { display:none; }
+  #streamButton { padding:10px 14px; }
+  #running { font-size:11px; padding:6px; }
+  #running:not([hidden]) + #stop { margin-left:0; }
+  #wav { padding:8px; }
+  .actions { gap:5px; }
+}
+@media (max-width:365px) {
+  #mic, #submit { padding:10px 8px; gap:6px; }
+  #submit svg, #mic svg { display:none; }
+  .bar { gap:0; }
+  nav button { padding:7px 5px; }
+  .liveOptions section { padding:14px; }
+}

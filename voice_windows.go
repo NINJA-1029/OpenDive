@@ -127,8 +127,12 @@ func speak(ctx context.Context, text string) error {
 // Thread-scoped registration avoids keyboard hooks. The message pump sleeps
 // until the shortcut fires or cancellation posts a private wake-up message.
 func watchTalk(ctx context.Context, trigger func()) {
+	_ = watchShortcut(ctx, 0x20, trigger)
+}
+
+func watchShortcut(ctx context.Context, key uint32, trigger func()) error {
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -147,10 +151,10 @@ func watchTalk(ctx context.Context, trigger func()) {
 	}
 	// Force a message queue to exist before enabling the cancellation signal.
 	user.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0, 0)
-	ok, _, _ := user.NewProc("RegisterHotKey").Call(0, id, modifiers, 0x20)
+	ok, _, _ := user.NewProc("RegisterHotKey").Call(0, id, modifiers, uintptr(key))
 	if ok == 0 {
 		// Another program may own this shortcut. The button still works.
-		return
+		return errors.New("keyboard shortcut already assigned")
 	}
 	defer user.NewProc("UnregisterHotKey").Call(0, id)
 	tid, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetCurrentThreadId").Call()
@@ -161,7 +165,7 @@ func watchTalk(ctx context.Context, trigger func()) {
 	for {
 		r, _, _ := next.Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0)
 		if int32(r) <= 0 || message.kind == wake {
-			return
+			return ctx.Err()
 		}
 		if message.kind == hotkey && message.wParam == id && ctx.Err() == nil {
 			trigger()

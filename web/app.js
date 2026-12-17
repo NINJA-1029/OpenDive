@@ -5,6 +5,10 @@ const target = $('window');
 const goal = $('prompt');
 const settings = $('preferences');
 const art = {
+  live: 'M9 5h6 M4 9V5h3 M4 15v4h3 M20 9V5h-3 M20 15v4h-3 M9 19h6 M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0',
+  compact: 'M3 4h18v16H3z M12 11h6v6h-6z',
+  link: 'M10 14a5 5 0 0 1 0-7l3-3a5 5 0 0 1 7 7l-2 2 M14 10a5 5 0 0 1 0 7l-3 3a5 5 0 0 1-7-7l2-2',
+  file: 'M5 2h9l5 5v15H5z M13 2v6h6 M9 14v2 M12 12v6 M15 14v2',
   chip: 'M6 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6z M9 9h6v6H9z M9 2v3m6-3v3m7 4h-3m3 6h-3M9 22v-3m6 3v-3M2 9h3m-3 6h3',
   command: 'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5z M7 9l3 3-3 3m6 0h4',
   history: 'M3 4v6h6 M3 10a9 9 0 1 1 1 7 M12 7v5l3 2',
@@ -67,16 +71,21 @@ async function api(route, body={}, timeout=90000) {
 
 let provider = {vendor:'offline', model:'', endpoint:'', key:''};
 let speak = false;
+let whisper = 'http://127.0.0.1:8080/v1';
+let custom = {instructions:'',speed:'balanced'};
+function preferences(){ return custom; }
+let client = null;
+let currentPage = 'console';
 let pending = null;
 let busy = false;
 let listening = false;
 let generation = 0;
 let offline = false;
 const models = {
-  offline:'', local:'gemma3:4b', openai:'gpt-5.4-mini',
+  offline:'', responses:'gpt-5.4-mini', codex:'', local:'gemma3:4b', openai:'gpt-5.4-mini',
   anthropic:'claude-sonnet-5-5', gemini:'gemini-3.6-flash', openrouter:'openai/gpt-5.4-mini'
 };
-const names = {offline:'Offline', local:'Local', openai:'OpenAI', anthropic:'Anthropic',
+const names = {responses:'OpenAI Responses',codex:'Codex CLI',offline:'Offline', local:'Local', openai:'OpenAI', anthropic:'Anthropic',
   gemini:'Gemini', openrouter:'OpenRouter'};
 const mode = () => $('work').elements.mode.value;
 const labelForMode = {preview:'Preview', guide:'Guide me', drive:'Review step', background:'Review step'};
@@ -94,31 +103,44 @@ function buttonText(id,text) {
 function updateControls() {
   const locked = busy || !!pending || offline;
   for (const el of $('work').elements) el.disabled = locked;
-  $('submit').disabled = locked || listening;
+  $('submit').disabled = locked || (listening && !studio.handsfree);
   $('settings').disabled = locked;
   $('activity').disabled = locked;
+  $('live').disabled = locked;
+  $('wav').disabled = locked || listening;
+  studio.controls();
   $('mic').setAttribute('aria-pressed', String(listening));
   buttonText('mic',listening ? 'Stop listening' : 'Dictate');
   $('micHint').textContent = listening ? 'Listening…' : 'Ctrl + Alt + Space';
   $('submitText').textContent = busy ? 'Working…' : labelForMode[mode()];
 }
-function page(activity=false) {
-  $('log').hidden = !activity;
-  $('home').hidden = activity;
-  $(activity ? 'activity':'console').setAttribute('aria-current','page');
-  $(activity ? 'console':'activity').removeAttribute('aria-current');
+function page(name='console') {
+  currentPage = name;
+  document.body.dataset.page = name;
+  for (const [nav,body] of [['console','home'], ['activity','log'], ['live','studio']]) {
+    $(body).hidden = name !== nav;
+    if (name === nav) $(nav).setAttribute('aria-current','page');
+    else $(nav).removeAttribute('aria-current');
+  }
+  studio.show();
 }
-$('console').onclick = () => page();
-$('activity').onclick = () => page(true);
-$('clear').onclick = () => $('entries').replaceChildren();
+for (const nav of ['console','activity','live']) $(nav).onclick = () => page(nav);
+$('running').onclick = () => {if (!busy && !pending) page('live');};
+$('clear').onclick = async () => {
+  $('entries').replaceChildren();
+  studio.resetTasks();
+  try {await api('clear');}
+  catch(error) {status(error.message,'error');}
+};
 
-function remember(text) {
+function remember(text, task=null) {
   const item = document.createElement('li');
   const stamp = document.createElement('small');
   const result = document.createElement('p');
   const title = document.createElement('strong');
-  stamp.textContent = new Date().toLocaleTimeString()+'  ·  '+mode();
-  title.textContent = goal.value;
+  stamp.textContent = task ? [task.source==='mcp'?'MCP':'Desktop', task.mode, task.state, task.ms != null ? task.ms+' ms' : ''].filter(Boolean).join('  ·  ') :
+    new Date().toLocaleTimeString()+'  ·  '+mode();
+  title.textContent = task ? task.goal : goal.value;
   result.textContent = text;
   item.append(stamp,title,result);
   const log = $('entries');
@@ -128,6 +150,10 @@ function remember(text) {
 
 function resetCard() {
   $('review').hidden = true;
+  $('redirect').hidden = true;
+  $('adjust').open = false;
+  $('direction').value = '';
+  $('newTarget').replaceChildren();
   $('inspection').hidden = true;
   $('capture').width = $('capture').height = 1;
   $('viewport').classList.remove('full');
@@ -154,6 +180,7 @@ function fault(error) {
 async function refresh() {
   const previous = target.value;
   $('refresh').disabled = true;
+  $('rescan').disabled = true;
   try {
     const {windows} = await api('windows');
     if (busy || pending) return;
@@ -163,8 +190,9 @@ async function refresh() {
     }
     if (previous) target.value = previous;
     if (target.selectedIndex < 0) target.selectedIndex = 0;
+    studio.windows(windows || []);
   } catch (error) { fault(error); }
-  finally { $('refresh').disabled = busy || !!pending || offline; }
+  finally { $('refresh').disabled = busy || !!pending || offline; studio.controls(); }
 }
 $('refresh').onclick = refresh;
 $('work').onchange = () => {if (!pending && !busy) { resetCard(); updateControls(); }};
@@ -190,11 +218,13 @@ function configureVendor() {
   const current = vendor === provider.vendor;
   $('online').hidden = !remote;
   $('offlineHint').hidden = remote;
-  $('model').required = remote;
+  $('model').required = remote && vendor!=='codex';
+  $('keyField').hidden = vendor==='codex';
+  $('codexHint').hidden = vendor!=='codex';
   $('server').hidden = !local;
   $('endpoint').required = local;
   $('keyLabel').textContent = local ? 'API key (optional)' : 'API key';
-  $('secret').required = remote && !local;
+  $('secret').required = remote && !local && vendor!=='codex';
   $('model').value = current ? provider.model : models[vendor];
   $('secret').value = current ? provider.key : '';
   $('endpoint').value = local ? (provider.endpoint || 'http://127.0.0.1:11434/v1') : '';
@@ -203,6 +233,9 @@ $('vendor').onchange = configureVendor;
 $('settings').onclick = () => {
   $('vendor').value = provider.vendor;
   $('speak').checked = speak;
+  $('whisper').value = whisper;
+  $('speed').value = custom.speed;
+  $('instructions').value = custom.instructions;
   configureVendor();
   settings.showModal();
 };
@@ -213,6 +246,9 @@ $('prefs').onsubmit = e => {
   provider = {vendor:$('vendor').value, model:$('model').value.trim(),
     endpoint:$('endpoint').value.trim(), key:$('secret').value.trim()};
   speak = $('speak').checked;
+  whisper = $('whisper').value.trim();
+  custom = {instructions:$('instructions').value.trim(),speed:$('speed').value};
+  studio.controls();
   buttonText('engine',names[provider.vendor]);
   settings.close();
   resetCard();
@@ -283,13 +319,14 @@ async function inspectImage(source,point,version) {
 
 async function display(data,version) {
   const {phase, label, detail, image, round, ticket} = data;
-  const context = [target.value ? target.selectedOptions[0].text : '',mode(),round ? 'Step '+round : ''].filter(Boolean).join(' · ');
+  const context = [client ? 'MCP request' : '',target.value ? target.selectedOptions[0].text : '',mode(),round ? 'Step '+round : ''].filter(Boolean).join(' · ');
   const result = [label, detail].filter(Boolean).join('\n');
   if (phase === 'done') {
     reveal(phase,mode() === 'preview' ? 'Preview' : 'Result',context,result);
     if (image) await inspectImage(image,data.point,version);
     if (version !== generation) return;
     remember(result);
+    client = null;
     ready();
     if (speak && result) api('speak',{text:result.slice(0,900)}).catch(error => status(error.message,'error'));
     return;
@@ -302,26 +339,35 @@ async function display(data,version) {
   if (share || image || data.point) await inspectImage(image,data.point,version);
   if (version !== generation) return;
   pending = {ticket,phase};
-  choice('Cancel',stop);
-  choice(share ? 'Send to '+names[provider.vendor] : 'Run step',() => run(true),true);
+  $('redirect').hidden = !data.visual || !!client;
+  choice('Cancel',dismissReview);
+  choice(share ? 'Send to '+(names[client?.vendor || provider.vendor] || 'model') : 'Run step',() => run(true),true);
   $('review').scrollIntoView({block:'start'});
 }
 
-async function run(advance=false) {
-  if (busy || offline || listening || advance !== !!pending) return;
+async function run(advance=false, change='') {
+  if (busy || offline || (listening && !advance && !studio.handsfree) || advance !== !!pending) return;
   const version = ++generation;
   const state = pending;
-  const payload = advance ? {ticket:state.ticket} : {id:target.value,mode:mode(),goal:goal.value.trim(),provider};
+  const payload = advance ? {ticket:state.ticket} : {id:target.value,mode:mode(),goal:goal.value.trim(),provider,...preferences()};
+  const windowName = $('newTarget').selectedOptions[0]?.text;
+  if (change==='switch') payload.id = $('newTarget').value;
+  if (change==='steer') payload.goal = $('direction').value.trim();
+  if (change && !payload.id && !payload.goal) return;
   pending = null;
   busy = true;
   updateControls();
   resetCard();
-  status(state?.phase === 'share' ? 'Waiting for model…' : state ? 'Running step…' : 'Preparing command…','busy');
+  status(change ? 'Updating plan…' : state?.phase === 'share' ? 'Waiting for model…' : state ? 'Running step…' : 'Preparing command…','busy');
   try {
-    const data = await api(advance ? 'advance' : 'start',payload);
-    if (generation === version) await display(data,version);
+    const data = await api(change || (advance ? 'advance' : 'start'),payload);
+    if (generation === version) {
+      if (change==='steer') goal.value=payload.goal;
+      if (change==='switch') studio.assignTarget(payload.id,windowName);
+      await display(data,version);
+    }
   } catch (error) {
-    if (generation === version) fault(error);
+    if (generation === version) {client=null; fault(error);}
   } finally {
     if (generation === version) {
       busy = false;
@@ -331,7 +377,17 @@ async function run(advance=false) {
 }
 $('work').onsubmit = e => {e.preventDefault(); run();};
 
-function cancelLocal() {
+async function dismissReview() {
+  if (!pending || busy) return;
+  const version = ++generation;
+  busy = true;
+  updateControls();
+  try { await api('dismiss'); if(version===generation) {cancelLocal(); ready();} }
+  catch(error) { if(version===generation){cancelLocal(); fault(error);} }
+}
+function cancelLocal(all=false) {
+  if (all) studio.reset();
+  client = null;
   generation++;
   pending = null;
   listening = busy = false;
@@ -340,18 +396,18 @@ function cancelLocal() {
   status('Stopped');
 }
 async function stop() {
-  cancelLocal();
+  cancelLocal(true);
   const version = generation;
   busy = true;
   updateControls();
   try { await api('stop',{},5000); }
-  catch (error) { if (generation === version) fault(error); }
+  catch (error) { if (generation === version) {client=null; fault(error);} }
   finally { if (generation === version) {busy = false; updateControls();} }
 }
 $('stop').onclick = stop;
-$('dismiss').onclick = () => { if (pending || busy) stop(); else { resetCard(); ready(); goal.focus(); } };
+$('dismiss').onclick = () => { if (busy) stop(); else if(pending) dismissReview(); else { resetCard(); ready(); goal.focus(); } };
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !settings.open && !e.repeat) stop();
+  if (e.key === 'Escape' && !e.repeat) stop();
 });
 $('mic').onclick = async () => {
   $('mic').disabled = true;
@@ -363,9 +419,11 @@ $('mic').onclick = async () => {
 let failures = 0;
 async function poll() {
   try {
+    const version = generation;
     const data = await api('status',{},4000);
     failures = 0;
-    if (data.stopped) cancelLocal();
+    if (data.stopped && version === generation) cancelLocal(true);
+    studio.sync(data, version===generation);
     const active = !!data.listening;
     if (listening !== active) {
       listening = active;
@@ -375,19 +433,21 @@ async function poll() {
       }
       updateControls();
     }
-    if (!busy && !pending && !settings.open) {
+    if (data.pulse && !busy && !pending) status(data.pulse);
+    if (!busy && !pending && !settings.open && version===generation) {
       if (data.transcript) {
         page();
         resetCard();
         goal.value = data.transcript;
         goal.focus();
         status('Review the transcript and submit when ready');
+        if (studio.handsfree && $('autosubmit').checked) run();
       } else if (data.voiceError) fault(new Error(data.voiceError));
     }
   } catch {
     if (++failures >= 3) {
       offline = true;
-      cancelLocal();
+      cancelLocal(true);
       status('Disconnected. Reopen OpenDive.','error');
       return;
     }
@@ -395,10 +455,12 @@ async function poll() {
   setTimeout(poll,1000);
 }
 
-updateControls();
-ready();
-refresh();
-poll();
+document.addEventListener('DOMContentLoaded', () => {
+  updateControls();
+  ready();
+  refresh();
+  poll();
+});
 
 // Stop work when the app window closes. A reload reattaches during the grace period.
 window.addEventListener('pagehide', () => {

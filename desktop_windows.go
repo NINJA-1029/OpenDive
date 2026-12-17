@@ -169,9 +169,12 @@ func listWindows() ([]Window, error) {
 }
 
 func openBuiltIn(name string) error {
-	program, ok := map[string]string{"notepad": "System32\\notepad.exe", "calculator": "System32\\calc.exe", "paint": "System32\\mspaint.exe", "explorer": "explorer.exe"}[name]
-	if !ok {
+	if !validOpenTarget(name) {
 		return errors.New("application shortcut unavailable")
+	}
+	program, ok := builtInProgram[name]
+	if !ok {
+		return openDesktopItem(name)
 	}
 	var path [512]uint16
 	n, _, _ := winCore.NewProc("GetWindowsDirectoryW").Call(uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)))
@@ -195,7 +198,11 @@ func capture(ctx context.Context, id string) ([]byte, error) {
 	}
 	select {
 	case captureSlot <- struct{}{}:
-	default:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(500 * time.Millisecond):
+		// A cancelled PrintWindow call can finish on its worker after the
+		// original caller has gone away. Let that worker yield its slot.
 		return nil, errors.New("previous window capture is still busy")
 	}
 	type response struct {

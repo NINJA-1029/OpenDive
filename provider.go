@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -28,8 +29,13 @@ Allowed objects:
 {"kind":"type","text":"literal plain text to insert"}
 {"kind":"press","key":"ctrl+f"}
 {"kind":"wait"}
+For a request to identify, point to or draw on something, use one of these temporary visual annotations without sending input:
+{"kind":"point","x":400,"y":220,"text":"Search"} (label up to 150 characters, one line)
+{"kind":"circle","x":540,"y":650,"amount":80} (radius 1 to 500 measured in thousandths of the shorter window dimension)
+{"kind":"arrow","x":200,"y":300,"x2":420,"y2":440} (arrowhead at x2,y2)
+{"kind":"highlight","x":230,"y":300,"x2":710,"y2":380} (opposite corners of a rectangle)
 Coordinates are integers between 0 and 1000 relative to the entire image. Top left is 0,0. Bottom right is 1000,1000. Positive scroll goes down, negative goes up, 1 to 5 notches. Use lowercase Windows key names.
-For questions answer with done. When an action appears ineffective do not blindly repeat it. Never run commands, use a terminal, change security settings, enter secrets, authorize purchases, transmit private data, or perform destructive operations. If uncertain or asked for such an action, use done to explain.`
+For a question or monitoring request without an annotation request, return done with a concise answer about the current frame. Answer in the user's language. Never call tools. When an action appears ineffective do not blindly repeat it. Never run commands, use a terminal, change security settings, enter secrets, authorize purchases, transmit private data, or perform destructive operations. If uncertain or asked for such an action, use done to explain.`
 
 var modelName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:/@+~-]{0,191}$")
 
@@ -64,6 +70,8 @@ func loopbackChat(endpoint string) (string, error) {
 
 func visionURL(p Provider) (string, error) {
 	switch p.Vendor {
+	case "responses":
+		return "https://api.openai.com/v1/responses", nil
 	case "openai":
 		return "https://api.openai.com/v1/chat/completions", nil
 	case "gemini":
@@ -79,6 +87,12 @@ func visionURL(p Provider) (string, error) {
 }
 
 func checkProvider(p Provider) error {
+	if p.Vendor == "codex" {
+		if p.Endpoint != "" || p.Key != "" || (p.Model != "" && !modelName.MatchString(p.Model)) {
+			return errors.New("Codex uses a signed-in CLI. Leave the API key and endpoint empty, and use an optional model ID")
+		}
+		return nil
+	}
 	if _, err := visionURL(p); err != nil {
 		return err
 	}
@@ -94,23 +108,44 @@ func checkProvider(p Provider) error {
 	return nil
 }
 
-func visionRequest(ctx context.Context, p Provider, goal string, jpeg []byte, history []Action) (*http.Request, error) {
+func visionTask(p Provider, goal string, jpeg []byte, history []Action) ([]byte, error) {
 	if err := checkProvider(p); err != nil {
 		return nil, err
 	}
 	if len(jpeg) == 0 || len(jpeg) > 8<<20 || len(goal) > 16384 || strings.TrimSpace(goal) == "" || len(history) > 32 {
 		return nil, errors.New("Check the window image and the task length")
 	}
-	endpoint, _ := visionURL(p)
-	type obj = map[string]any
-	task, err := json.Marshal(obj{"goal": goal, "past_actions": history})
+	task, err := json.Marshal(map[string]any{"goal": goal, "past_actions": history})
 	if err != nil || len(task) > 128<<10 {
 		return nil, errors.New("Task data exceeds the planner limit")
 	}
+	return task, nil
+}
+
+func visionRequest(ctx context.Context, p Provider, goal string, jpeg []byte, history []Action) (*http.Request, error) {
+	task, err := visionTask(p, goal, jpeg, history)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := visionURL(p)
+	if err != nil {
+		return nil, err
+	}
+	type obj = map[string]any
 	image := base64.StdEncoding.EncodeToString(jpeg)
 	prompt := obj{"type": "text", "text": string(task)}
 	body := obj{"model": p.Model}
-	if p.Vendor == "anthropic" {
+	if p.Vendor == "responses" {
+		body["instructions"] = visionRules
+		body["store"] = false
+		body["max_output_tokens"] = 2048
+		body["tool_choice"] = "none"
+		body["text"] = obj{"format": obj{"type": "json_object"}}
+		body["input"] = []obj{{"role": "user", "content": []obj{
+			{"type": "input_image", "image_url": "data:image/jpeg;base64," + image, "detail": "high"},
+			{"type": "input_text", "text": "Return one JSON object for this task.\n" + string(task)},
+		}}}
+	} else if p.Vendor == "anthropic" {
 		pic := obj{"type": "image", "source": obj{"type": "base64", "media_type": "image/jpeg", "data": image}}
 		body["messages"] = []obj{{"role": "user", "content": []obj{pic, prompt}}}
 		body["system"] = visionRules
@@ -156,6 +191,16 @@ var visionHTTP = &http.Client{
 }
 
 func planVision(ctx context.Context, p Provider, goal string, jpeg []byte, history []Action) (Action, error) {
+	if err := ctx.Err(); err != nil {
+		return Action{}, err
+	}
+	if p.Vendor == "codex" {
+		task, err := visionTask(p, goal, jpeg, history)
+		if err != nil {
+			return Action{}, err
+		}
+		return codexPlanner(ctx, p.Model, task, jpeg)
+	}
 	req, err := visionRequest(ctx, p, goal, jpeg, history)
 	if err != nil {
 		return Action{}, err
@@ -191,9 +236,19 @@ var errVisionReply = errors.New("The model did not return one supported action. 
 
 func readVisionReply(vendor string, b []byte) (Action, error) {
 	var out struct {
+		Status string
+		Output []struct {
+			Type, Role, Status string
+			Content            []struct{ Type, Text string }
+		}
 		Choices []struct {
-			Message struct{ Content string }
-			Finish  string `json:"finish_reason"`
+			Message struct {
+				Content   string
+				ToolCalls []json.RawMessage `json:"tool_calls"`
+				Function  *json.RawMessage  `json:"function_call"`
+				Refusal   string
+			}
+			Finish string `json:"finish_reason"`
 		}
 		Content []struct{ Type, Text string }
 		Stop    string `json:"stop_reason"`
@@ -202,7 +257,22 @@ func readVisionReply(vendor string, b []byte) (Action, error) {
 		return Action{}, errVisionReply
 	}
 	var raw string
-	if vendor == "anthropic" {
+	if vendor == "responses" {
+		if out.Status != "completed" {
+			return Action{}, errVisionReply
+		}
+		seen := false
+		for _, item := range out.Output {
+			if item.Type == "reasoning" {
+				continue
+			}
+			if seen || item.Type != "message" || item.Role != "assistant" || item.Status != "completed" || len(item.Content) != 1 || item.Content[0].Type != "output_text" {
+				return Action{}, errVisionReply
+			}
+			seen = true
+			raw = item.Content[0].Text
+		}
+	} else if vendor == "anthropic" {
 		if out.Stop != "end_turn" {
 			return Action{}, errVisionReply
 		}
@@ -223,7 +293,11 @@ func readVisionReply(vendor string, b []byte) (Action, error) {
 		if len(out.Choices) != 1 || out.Choices[0].Finish != "stop" {
 			return Action{}, errVisionReply
 		}
-		raw = out.Choices[0].Message.Content
+		msg := out.Choices[0].Message
+		if len(msg.ToolCalls) > 0 || msg.Function != nil || msg.Refusal != "" {
+			return Action{}, errVisionReply
+		}
+		raw = msg.Content
 	}
 	return readVisionAction(raw)
 }
@@ -267,8 +341,20 @@ func readVisionAction(raw string) (Action, error) {
 	switch a.Kind {
 	case "click", "double", "right", "move":
 		required = []string{"x", "y"}
-	case "drag":
+	case "drag", "arrow", "highlight":
 		required = []string{"x", "y", "x2", "y2"}
+	case "point":
+		if utf8.RuneCountInString(a.Text) > 150 || strings.IndexFunc(a.Text, func(r rune) bool {
+			return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029'
+		}) >= 0 {
+			return Action{}, errVisionReply
+		}
+		required = []string{"x", "y", "text"}
+	case "circle":
+		if a.Amount < 1 || a.Amount > 500 {
+			return Action{}, errVisionReply
+		}
+		required = []string{"x", "y", "amount"}
 	case "scroll":
 		required = []string{"x", "y", "amount"}
 	case "type", "done":
@@ -281,6 +367,11 @@ func readVisionAction(raw string) (Action, error) {
 	}
 	if count != len(required)+1 {
 		return Action{}, errVisionReply
+	}
+	for _, coordinate := range []int{a.X, a.Y, a.X2, a.Y2} {
+		if coordinate < 0 || coordinate > 1000 {
+			return Action{}, errVisionReply
+		}
 	}
 	for _, k := range required {
 		if fields[k] != nil {
