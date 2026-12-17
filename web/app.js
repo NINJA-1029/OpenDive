@@ -89,7 +89,7 @@ function voiceUI(state={}) {
   $('voiceHintMain').textContent = active ?
     (remote ? 'Voice text shared with '+names[provider.vendor]+' · ' : 'Local listening · ')+'Say “stop listening” to end.' :
     (remote ? 'Voice text sharing is on. Nearby speech may be sent to '+names[provider.vendor]+'.' :
-      'Speak naturally or type below. You can interrupt me anytime.');
+      'Voice runs supported commands automatically. Interrupt anytime.');
   if (changed) {
     if (!active) document.title='OpenDive';
     $('work').hidden = active;
@@ -99,8 +99,15 @@ function voiceUI(state={}) {
   }
 }
 async function minimizeVoice() {
-  try { await api('island',{text:tag},4000); }
+  try {
+    if (document.title==='OpenDive') {
+      document.title='OpenDive '+tag;
+      await new Promise(resolve=>setTimeout(resolve,120));
+    }
+    if (voiceActive) await api('island',{text:tag},4000);
+  }
   catch { if(voiceActive) status('Voice active · Minimize the window to work in another app'); }
+  finally {document.title='OpenDive';}
 }
 $('float').onclick=minimizeVoice;
 $('assistant').onclick=async()=>{
@@ -121,7 +128,7 @@ $('assistant').onclick=async()=>{
     voiceUI({active:enabled,phase:'Starting'});
     if (enabled && autoFloat) await minimizeVoice();
   } catch (error) { if(version===generation) fault(error); }
-  finally {voiceChanging=false;updateControls();}
+  finally {document.title='OpenDive';voiceChanging=false;updateControls();}
 };
 let whisper = 'http://127.0.0.1:8080/v1';
 let custom = {instructions:'',speed:'balanced'};

@@ -14,3 +14,5 @@ func watchPushToTalk(context.Context, *service) {}
 
 func conversationSpeech(context.Context, func(string, string)) error { return unavailable }
 func voiceAction(context.Context, Action) error                      { return unavailable }
+
+func newPlayback(context.Context) func(context.Context, string) error { return speak }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -36,5 +37,30 @@ func TestIslandSurface(t *testing.T) {
 		if err := paintIsland(h, winPoint{10, 10}, winPoint{246, 46}, phase, time.Now()); err != nil {
 			t.Fatal(phase, err)
 		}
+	}
+}
+
+func TestPlaybackReuseAndInterruption(t *testing.T) {
+	// Run the real worker protocol without needing a playback device.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	script := strings.Replace(playbackScript, "$voice=[System.Speech.Synthesis.SpeechSynthesizer]::new()", "$voice=[IO.MemoryStream]::new()", 1)
+	script = strings.Replace(script, "$voice.Speak([string]$text)", `if ($text -eq 'long') { Start-Sleep 8 } elseif ($text -ne 'hello') { exit 1 }`, 1)
+	p := voicePlayer{parent: ctx, script: script}
+	defer p.close()
+	if err := p.play(ctx, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := p.cmd
+	if err := p.play(ctx, "hello"); err != nil || cmd != p.cmd {
+		t.Fatal("worker was not reused", err)
+	}
+	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stop()
+	if err := p.play(short, "long"); err != context.DeadlineExceeded || p.cmd != nil {
+		t.Fatal("stale playback", err)
+	}
+	if err := p.play(ctx, "hello"); err != nil {
+		t.Fatal("playback failed after interruption", err)
 	}
 }

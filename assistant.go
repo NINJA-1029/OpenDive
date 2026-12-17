@@ -99,7 +99,10 @@ func (s *service) startAssistant(r request) error {
 	}
 	s.audio.halt()
 	ctx, cancel := context.WithCancel(s.ctx)
-	v := &conversation{ctx: ctx, cancel: cancel, events: make(chan voiceEvent, 32), act: voiceAction, say: speak, settle: 350 * time.Millisecond}
+	v := &conversation{
+		ctx: ctx, cancel: cancel, events: make(chan voiceEvent, 32),
+		act: voiceAction, say: newPlayback(ctx), settle: 350 * time.Millisecond,
+	}
 	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
 	if p.Vendor != "offline" {
 		v.answer = func(ctx context.Context, q, prior string) (string, error) { return voiceAnswer(ctx, p, q, prior) }
@@ -148,6 +151,18 @@ func voiceIntent(raw string) (Action, string, bool) {
 		}
 	}
 	switch normalizedSpeech(text) {
+	case "launch notepad", "start notepad", "open note pad":
+		text = "open notepad"
+	case "launch calculator", "start calculator", "open the calculator app":
+		text = "open calculator"
+	case "launch paint", "start paint":
+		text = "open paint"
+	case "open a new tab", "open new tab":
+		text = "new tab"
+	case "go to the next tab", "switch to the next tab":
+		text = "next tab"
+	case "go to the previous tab", "switch to the previous tab":
+		text = "previous tab"
 	case "turn it up", "volume up", "turn up the volume", "louder":
 		return Action{Kind: "media", Key: "louder"}, "Volume up.", true
 	case "turn it down", "volume down", "turn down the volume", "quieter":
@@ -256,10 +271,13 @@ func (v *conversation) loop() string {
 		if phase == "Speaking" {
 			echoUntil = time.Now().Add(900 * time.Millisecond)
 		}
-		if _, _, local := voiceIntent(current); phase == "Thinking" && current != "" && !local && v.answer != nil && !privateText(current) {
-			prior = current
-			until = time.Now().Add(45 * time.Second)
+		if phase == "Thinking" && current != "" && v.answer != nil && !privateText(current) {
+			if _, _, local := voiceIntent(current); !local {
+				prior = briefContext(strings.TrimSpace(prior + " " + current))
+				until = time.Now().Add(45 * time.Second)
+			}
 		}
+		current = ""
 		cancel()
 		set("Hearing", "")
 		arm(15 * time.Second)
@@ -318,7 +336,8 @@ func (v *conversation) loop() string {
 				if words == "" {
 					continue
 				}
-				if words != "stop" && words != "stop listening" && words != "cancel" && (phase == "Speaking" || time.Now().Before(echoUntil)) && strings.Contains(" "+echo+" ", " "+words+" ") {
+				if words != "stop" && words != "stop listening" && words != "cancel" &&
+					(phase == "Speaking" || time.Now().Before(echoUntil)) && strings.Contains(" "+echo+" ", " "+words+" ") {
 					continue
 				}
 				if e.kind == "partial" {
@@ -334,7 +353,7 @@ func (v *conversation) loop() string {
 				switch normalizedSpeech(cmd) {
 				case "stop listening", "go to sleep", "turn off microphone", "end session":
 					return ""
-				case "stop", "cancel", "never mind", "nevermind", "quiet", "pause", "forget that":
+				case "stop", "stop talking", "stop speaking", "hold on", "cancel", "never mind", "nevermind", "quiet", "pause", "forget that":
 					cancel()
 					pending, current, prior, echo = "", "", "", ""
 					set("Listening", "")

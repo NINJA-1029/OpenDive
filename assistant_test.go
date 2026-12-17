@@ -28,7 +28,7 @@ func TestVoiceBoundary(t *testing.T) {
 			t.Error(phrase)
 		}
 	}
-	for phrase, kind := range map[string]string{"OpenDive please open calculator.": "open", "scroll down two": "scroll", "next tab": "press", "turn down the volume": "media", "type Good morning!": "type"} {
+	for phrase, kind := range map[string]string{"OpenDive please open calculator.": "open", "open a new tab": "press", "start notepad": "open", "scroll down two": "scroll", "next tab": "press", "turn down the volume": "media", "type Good morning!": "type"} {
 		a, _, ok := voiceIntent(phrase)
 		if !ok || a.Kind != kind {
 			t.Error(phrase, a)
