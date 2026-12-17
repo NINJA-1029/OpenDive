@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OpenDive</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="identity"><img src="logo.svg" width="34" height="34" alt="">OpenDive</div>
+      <nav aria-label="Pages">
+        <button id="console" aria-current="page" data-icon="command">Console</button>
+        <button id="activity" data-icon="history">Activity</button>
+      </nav>
+      <button id="settings" title="Model and voice settings" aria-label="Model and voice settings">
+        <span id="engine" data-icon="chip">Offline</span><span data-icon="tune"></span>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section id="home">
+      <div class="hero">
+        <svg aria-hidden="true" id="wave" viewBox="0 0 390 104" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="ink">
+              <stop stop-color="#5586ff" stop-opacity="0"/>
+              <stop offset=".28" stop-color="#448cff"/>
+              <stop offset=".64" stop-color="#4a46ea"/>
+              <stop offset=".85" stop-color="#7e8bff"/>
+              <stop offset="1" stop-color="#7180fc" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+        </svg>
+        <h1>New command</h1>
+        <p>Choose a window and tell OpenDive what to do.</p>
+      </div>
+      <form id="work">
+        <div id="composer">
+          <div class="target">
+            <label for="window" data-icon="window">Target</label>
+            <select id="window" aria-label="Target window"><option value="">Choose a window</option></select>
+            <button type="button" id="refresh" data-icon="refresh" aria-label="Refresh windows" title="Refresh windows"></button>
+          </div>
+          <textarea id="prompt" aria-label="Command" spellcheck="false" maxlength="1800" rows="3" placeholder="Type a command or use your microphone…" required></textarea>
+          <div class="row actions">
+            <button id="mic" type="button" data-icon="mic">Dictate</button>
+            <span class="hint" id="micHint"></span>
+            <button type="submit" id="submit" class="primary"><span id="submitText">Preview</span><span data-icon="arrow"></span></button>
+          </div>
+        </div>
+        <div id="examples" class="row">
+          <span>Try</span>
+          <button type="button">Open Notepad</button>
+          <button type="button">Type Hello, world!</button>
+          <button type="button">Scroll down</button>
+          <button type="button">Press Ctrl+S</button>
+        </div>
+        <fieldset id="modes">
+          <legend>Control mode</legend>
+          <div class="tiles">
+            <label><input type="radio" name="mode" value="preview" checked><strong data-icon="eye">Preview</strong><span>See the plan only</span></label>
+            <label><input type="radio" name="mode" value="guide"><strong data-icon="pointer">Guide</strong><span>Show where to act</span></label>
+            <label><input type="radio" name="mode" value="drive"><strong data-icon="mouse">Drive</strong><span>Control in front</span></label>
+            <label><input type="radio" name="mode" value="background"><strong data-icon="layers">Background</strong><span>Keep your focus</span></label>
+          </div>
+        </fieldset>
+      </form>
+      <section id="review" tabindex="-1" hidden>
+        <div class="row top"><h2 id="step"></h2><button id="dismiss" data-icon="x" aria-label="Dismiss"></button></div>
+        <p id="scope"></p>
+        <div id="prose"></div>
+        <img id="capture" hidden alt="Selected window before sharing">
+        <div class="row" id="decisions"></div>
+      </section>
+    </section>
+    <section id="log" hidden>
+      <div class="row top"><h1>Activity</h1><button id="clear" data-icon="trash">Clear history</button></div>
+      <p>Only this session. Closing the interface clears your history.</p>
+      <ol id="entries"></ol>
+    </section>
+  </main>
+  <footer>
+    <div class="bar">
+      <span class="led" aria-hidden="true"></span><span role="status" id="status">Connecting…</span>
+      <button id="stop" data-icon="stop" title="Stop current task">Stop <kbd>Esc</kbd></button>
+    </div>
+  </footer>
+  <dialog id="preferences" aria-labelledby="prefsTitle">
+    <form id="prefs">
+      <div class="row top">
+        <h2 id="prefsTitle">Model &amp; voice</h2>
+        <button id="cancel" type="button" data-icon="x" aria-label="Close settings"></button>
+      </div>
+      <label>Command engine
+        <select id="vendor">
+          <option value="offline">Offline commands</option>
+          <option value="local">Local vision model</option>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="openrouter">OpenRouter</option>
+        </select>
+      </label>
+      <div id="online">
+        <label>Vision model ID<input type="text" id="model" autocomplete="off"></label>
+        <label id="server">Local API base URL<input type="url" id="endpoint" autocomplete="off" placeholder="http://127.0.0.1:11434/v1"></label>
+        <label><span id="keyLabel">API key</span><input type="password" id="secret" autocomplete="off" spellcheck="false"></label>
+        <p>Keys stay in memory for this session. Review each screenshot before sending it with your task to the selected provider. Provider fees may apply.</p>
+      </div>
+      <p id="offlineHint">No key needed. Try “next tab”, “zoom in”, “open calculator” or “click 500 500”. Points range from 0 to 1000 across the window. Choose a vision model for other tasks.</p>
+      <label class="check"><input type="checkbox" id="speak">Speak replies aloud</label>
+      <p>Press Ctrl + Alt + Space to toggle dictation. Review the transcript, then submit. Press Esc to stop.</p>
+      <button class="primary" type="submit">Save for this session</button>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,327 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"image/jpeg"
+	"strings"
+	"sync"
+	"time"
+)
+
+type request struct {
+	ID       string   `json:"id"`
+	Mode     string   `json:"mode"`
+	Goal     string   `json:"goal"`
+	Provider Provider `json:"provider"`
+	Ticket   string   `json:"ticket"`
+	Text     string   `json:"text"`
+}
+
+type reply struct {
+	Phase  string `json:"phase"`
+	Ticket string `json:"ticket,omitempty"`
+	Label  string `json:"label"`
+	Detail string `json:"detail"`
+	Image  string `json:"image,omitempty"`
+	Round  int    `json:"round"`
+}
+
+type task struct {
+	request
+	target        Window
+	history       []Action
+	frame         []byte
+	next          Action
+	phase, ticket string
+	expires       time.Time
+	model         bool
+}
+
+// External effects are separate so tests can verify exactly what crosses each boundary.
+type effects struct {
+	windows func() ([]Window, error)
+	capture func(context.Context, string) ([]byte, error)
+	plan    func(context.Context, Provider, string, []byte, []Action) (Action, error)
+	act     func(context.Context, string, string, Action) error
+}
+type engine struct {
+	mu            sync.Mutex
+	fx            effects
+	pending       *task
+	interrupt     context.CancelFunc
+	busy, aborted bool
+}
+
+func secret() string {
+	var b [32]byte
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+func (e *engine) stop() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	active := e.busy || e.pending != nil
+	if e.interrupt != nil {
+		e.interrupt()
+	}
+	e.aborted = true
+	e.pending = nil
+	return active
+}
+func (e *engine) expire() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pending != nil && time.Now().After(e.pending.expires) {
+		e.pending = nil
+	}
+}
+
+func (e *engine) run(ctx context.Context, op string, r request) (reply, error) {
+	e.mu.Lock()
+	if e.busy {
+		e.mu.Unlock()
+		return reply{}, errors.New("a step is still running")
+	}
+	t := e.pending
+	if op == "advance" {
+		if t == nil || time.Now().After(t.expires) || r.Ticket == "" || r.Ticket != t.ticket {
+			e.mu.Unlock()
+			return reply{}, errors.New("this review has expired. Start the task again")
+		}
+	} else {
+		t = &task{request: r}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	e.busy, e.aborted, e.pending, e.interrupt = true, false, nil, cancel
+	e.mu.Unlock()
+	defer cancel()
+	defer func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.busy = false
+		e.interrupt = nil
+	}()
+	out, err := e.step(ctx, t)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.aborted || ctx.Err() != nil {
+		return reply{}, errors.New("step stopped or timed out")
+	}
+	if err != nil {
+		return reply{}, err
+	}
+	out.Round = len(t.history) + 1
+	if out.Phase != "done" {
+		t.ticket, t.phase, t.expires = secret(), out.Phase, time.Now().Add(3*time.Minute)
+		out.Ticket = t.ticket
+		e.pending = t
+	}
+	return out, nil
+}
+
+func (e *engine) target(t *task) error {
+	all, err := e.fx.windows()
+	if err != nil {
+		return err
+	}
+	for _, w := range all {
+		if w.ID == t.ID && w.ID != "" {
+			if t.target.ID != "" && t.target.Title != w.Title {
+				return errors.New("the window title changed. Review the target again")
+			}
+			t.target = w
+			if t.model {
+				switch strings.ToLower(w.App) {
+				case "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "regedit.exe", "credentialuibroker.exe":
+					return errors.New("choose a non-terminal application for screen planning")
+				}
+			}
+			return nil
+		}
+	}
+	return errors.New("select a visible window and keep it open at the same size")
+}
+
+func (e *engine) observe(ctx context.Context, t *task) (reply, error) {
+	if err := e.target(t); err != nil {
+		return reply{}, err
+	}
+	data, err := e.fx.capture(ctx, t.ID)
+	if err != nil {
+		return reply{}, err
+	}
+	if len(data) == 0 {
+		return reply{}, errors.New("this window did not return an image")
+	}
+	t.frame = data
+	return reply{Phase: "share", Label: "Review " + t.target.Title, Detail: fmt.Sprintf("Send this image, your request and the previous steps to %s (%s). Check for private information first.", t.Provider.Vendor, t.Provider.Model), Image: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)}, nil
+}
+
+// Ignore tiny cursor and caret changes, but stop on a different page or dialog.
+func changed(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return false
+	}
+	p, err := jpeg.Decode(bytes.NewReader(a))
+	if err != nil {
+		return true
+	}
+	q, err := jpeg.Decode(bytes.NewReader(b))
+	if err != nil || p.Bounds() != q.Bounds() {
+		return true
+	}
+	count, diff := 0, 0
+	for y := 0; y < p.Bounds().Dy(); y += 5 {
+		for x := 0; x < p.Bounds().Dx(); x += 5 {
+			r, g, b, _ := p.At(x, y).RGBA()
+			u, v, w, _ := q.At(x, y).RGBA()
+			count++
+			if absDelta(r, u)+absDelta(g, v)+absDelta(b, w) > 3*26*257 {
+				diff++
+			}
+		}
+	}
+	return diff*100 > count*4
+}
+func absDelta(a, b uint32) uint32 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+func (e *engine) step(ctx context.Context, t *task) (reply, error) {
+	switch t.phase {
+	case "":
+		if strings.TrimSpace(t.Goal) == "" || len(t.Goal) > 6000 {
+			return reply{}, errors.New("enter a request of up to 6,000 bytes")
+		}
+		switch t.Mode {
+		case "preview", "guide", "drive", "background":
+		default:
+			return reply{}, errors.New("choose a control mode")
+		}
+		var known bool
+		t.next, known = localCommand(t.Goal)
+		t.model = !known
+		if t.model {
+			if t.Provider.Vendor == "offline" || t.Provider.Vendor == "" {
+				return reply{}, errors.New("try a local command such as “scroll down” or configure a vision model for this request")
+			}
+			if err := checkProvider(t.Provider); err != nil {
+				return reply{}, err
+			}
+			return e.observe(ctx, t)
+		}
+		t.Provider = Provider{}
+	case "share":
+		if err := e.target(t); err != nil {
+			return reply{}, err
+		}
+		a, err := e.fx.plan(ctx, t.Provider, t.Goal, t.frame, t.history)
+		if err != nil {
+			return reply{}, err
+		}
+		t.next = a
+	case "approve":
+		return e.execute(ctx, t)
+	default:
+		return reply{}, errors.New("invalid session state")
+	}
+	a := t.next
+	if err := validate(a, t.model); err != nil {
+		return reply{}, err
+	}
+	if a.Kind == "done" {
+		return reply{Phase: "done", Label: a.Text, Detail: "Model response"}, nil
+	}
+	label := describe(a)
+	if t.Mode == "preview" {
+		return reply{Phase: "done", Label: label, Detail: "Preview only. No input sent."}, nil
+	}
+	if a.Kind != "open" {
+		if err := e.target(t); err != nil {
+			return reply{}, err
+		}
+	} else if t.Mode != "drive" {
+		return reply{}, errors.New("use Drive or Preview to open an app")
+	}
+	if t.Mode == "guide" {
+		switch a.Kind {
+		case "move", "click", "double", "right", "drag":
+			if err := e.fx.act(ctx, t.ID, t.Mode, a); err != nil {
+				return reply{}, err
+			}
+		}
+		return reply{Phase: "done", Label: label, Detail: "Follow this step in " + t.target.Title + ". No input sent."}, nil
+	}
+	if t.Mode == "background" && (a.Kind == "drag" || strings.Contains(a.Key, "+")) {
+		return reply{}, errors.New("use Drive for dragging or a multi-key shortcut")
+	}
+	detail := "Check the exact input and its consequences in " + t.target.Title + " before running it."
+	if a.Kind == "open" {
+		detail = "Launch the Windows application."
+	}
+	return reply{Phase: "approve", Label: label, Detail: detail}, nil
+}
+
+func (e *engine) execute(ctx context.Context, t *task) (reply, error) {
+	a := t.next
+	if t.Mode != "drive" && t.Mode != "background" {
+		return reply{}, errors.New("input blocked in this mode")
+	}
+	if a.Kind != "open" {
+		if err := e.target(t); err != nil {
+			return reply{}, err
+		}
+	}
+	if t.model {
+		now, err := e.fx.capture(ctx, t.ID)
+		if err != nil {
+			return reply{}, err
+		}
+		if changed(t.frame, now) {
+			return reply{}, errors.New("the window changed significantly. Start again to review the new image")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return reply{}, err
+	}
+	if a.Kind == "wait" {
+		select {
+		case <-ctx.Done():
+			return reply{}, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	} else if err := e.fx.act(ctx, t.ID, t.Mode, a); err != nil {
+		return reply{}, err
+	}
+	detail := "Input dispatched. Check the result in the target app."
+	if t.Mode == "background" {
+		detail = "Message posted. Some apps ignore background input. Check the result."
+	}
+	if t.model {
+		if len(t.history) < 7 {
+			t.history = append(t.history, a)
+			select {
+			case <-ctx.Done():
+				return reply{}, ctx.Err()
+			case <-time.After(450 * time.Millisecond):
+			}
+			t.target = Window{}
+			out, err := e.observe(ctx, t)
+			if err == nil {
+				return out, nil
+			}
+			detail += " Next capture unavailable. " + err.Error()
+		} else {
+			detail += " Eight-step limit reached."
+		}
+	}
+	return reply{Phase: "done", Label: describe(a), Detail: detail}, nil
+}

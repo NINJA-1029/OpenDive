@@ -1,0 +1,152 @@
+:root {
+  font-family: "Segoe UI Variable Text", "Segoe UI", Arial, sans-serif;
+  color: #18223c;
+  background: #f5f7fc;
+  --accent: #384fea;
+  --ink: #18223c;
+  --muted: #576781;
+  --line: #dce2ee;
+  --wash: #edf1ff;
+  font-size: 15px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-width: 300px; }
+h1, h2, p, ol { margin: 0; }
+h1 { font-size: clamp(28px, 3.2vw, 36px); letter-spacing: -.045em; font-weight: 650; }
+h2 { font-size: 21px; letter-spacing: -.03em; }
+p { color: var(--muted); line-height: 1.55; }
+button, textarea, select, input { font: inherit; color: inherit; }
+button, select, input { border: 1px solid var(--line); background: white; border-radius: 10px; }
+button, [data-icon], .row, .bar, .identity, nav, .target, label.check { display: flex; align-items: center; gap: 9px; }
+button {
+  cursor: pointer; background: transparent; border-color: transparent; padding: 9px 12px;
+  font-weight: 600; font-size: 14px; white-space: nowrap; justify-content: center;
+  transition: background .14s, color .14s, border .14s;
+}
+button:hover:not(:disabled) { background: #e8edfa; }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled, textarea:disabled, select:disabled, fieldset:disabled { opacity: .58; cursor: default; }
+:focus-visible { outline: 3px solid #739bff; outline-offset: 2px; }
+button svg, [data-icon] svg { width: 18px; height: 18px; flex-shrink: 0; }
+header, footer { background: #fff; border-bottom: 1px solid var(--line); }
+.bar { max-width: 1420px; width: 94%; margin: auto; min-height: 74px; }
+.identity { font-size: 22px; font-weight: 700; letter-spacing: -.055em; gap: 10px; }
+nav { margin-left: 34px; gap: 4px; }
+nav button, #settings, #engine { color: var(--muted); }
+nav [aria-current] { color: var(--accent); background: var(--wash); }
+#settings { margin-left:auto; gap: 14px; padding-right: 8px; }
+#engine { padding-right: 15px; border-right: 1px solid var(--line); font-weight: 500; }
+main { width: min(86%, 858px); margin: auto; padding: clamp(22px, 6vh, 76px) 0 94px; }
+.hero { position: relative; padding: 12px 0 30px; }
+.hero p, #log p { margin-top: 7px; }
+#wave { position: absolute; top: -7px; right: 0; width: 46%; height: 104px; z-index: -1; }
+#composer, #review, dialog, #entries {
+  background: white; border-radius: 22px; border: 1px solid #d8dfef;
+  box-shadow: 0 12px 36px -16px #31477f29, 0 1px 2px #233a7608; overflow: hidden;
+}
+#composer:focus-within { border-color: #92a7ff; box-shadow: 0 0 0 3px #e0e7ff, 0 12px 40px -18px #3446db42; }
+.target { border-bottom: 1px solid #e7ebf5; padding: 11px 19px 11px 24px; gap: 14px; }
+.target label { font-size: 14px; font-weight: 600; color: var(--muted); }
+.target select {
+  background: #f5f7fd; min-width: 0; max-width: 68%; font-size: 14px; font-weight: 550;
+  padding: 7px 11px; text-overflow: ellipsis; border-color: #e8ecf5; cursor: pointer;
+}
+#refresh, #cancel, #dismiss { margin-left: auto; color: var(--muted); padding: 8px; }
+textarea {
+  border: none; width: 100%; min-height: 99px; padding: 20px 24px 4px; font-size: 20px;
+  line-height: 1.45; background: transparent; resize: vertical; display: block;
+}
+textarea:focus-visible { outline:none; }
+textarea::placeholder { color: #75829b; }
+.actions { padding: 14px 20px 18px; }
+#mic {
+  background: var(--wash); color: #3245c5; padding: 11px 15px;
+}
+#mic[aria-pressed=true], #stop:hover:not(:disabled) { color: #b3173d; background: #ffe7ee; }
+.hint { font-size: 12px; color: var(--muted); }
+.primary {
+  color: #fff; background: var(--accent); padding: 12px 21px; gap: 12px;
+  box-shadow: 0 3px 6px #3d4dec26; border-radius: 12px;
+}
+.primary:hover:not(:disabled) { background: #253cce; }
+#submit { margin-left: auto; }
+#examples { margin: 18px 1px 0; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+#examples span { padding-right: 3px; font-weight: 600; }
+#examples button { font-size: 13px; font-weight: 500; padding: 6px 12px; border: 1px solid #d6deed; border-radius: 20px; }
+#examples button:hover { color: var(--accent); border-color: #adbdfc; }
+#modes { margin: clamp(22px, 4.5vh, 45px) 0 0; padding: 0; border: 0; min-width: 0; }
+legend { font-size: 16px; font-weight: 650; padding: 0; margin-bottom: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.tiles label { position: relative; padding: 18px 15px; border-radius: 15px; background: white; border: 1px solid var(--line); cursor: pointer; }
+.tiles label:hover { border-color: #aebdff; }
+.tiles label:has(:checked) { background: var(--wash); border-color: var(--accent); box-shadow: inset 0 0 0 .5px var(--accent); }
+.tiles label:has(:checked) strong { color: var(--accent); }
+.tiles label:has(:focus-visible) { outline: 3px solid #8bafff; outline-offset: 2px; }
+.tiles input { position: absolute; top: 21px; right: 12px; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
+.tiles strong { font-weight: 630; gap: 7px; }
+.tiles label span { display: block; font-size: 13px; color: var(--muted); margin-top: 10px; }
+footer { position: fixed; bottom: 0; width: 100%; border-top: 1px solid var(--line); border-bottom: 0; z-index: 2; }
+footer .bar { min-height: 57px; color: var(--muted); font-size: 13px; }
+.led { background: #1aac80; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 4px #e2f6ef; margin: 0 4px; flex-shrink: 0; }
+body[data-state=busy] .led { background: var(--accent); box-shadow: 0 0 0 4px var(--wash); }
+body[data-state=error] .led { background: #cc3359; box-shadow: 0 0 0 4px #ffe7ee; }
+#stop { color: #b32143; padding: 7px 10px; margin-left: auto; }
+kbd { font: 12px "Segoe UI", sans-serif; color: #606980; padding: 1px 5px 2px; border-radius: 5px; border: 1px solid #d6deee; }
+#review { margin-top: 24px; padding: 22px 24px; overflow-wrap: anywhere; }
+#review:focus { outline: none; }
+#review[data-phase=error] { border-color: #eb9aae; }
+#scope { font-size: 14px; }
+#prose { white-space: pre-wrap; margin-top: 12px; line-height: 1.6; }
+#capture { display: block; margin: 16px auto; max-height: 47vh; max-width: 100%; border: 1px solid var(--line); border-radius: 10px; }
+#decisions:not(:empty) { justify-content: end; margin-top: 17px; flex-wrap: wrap; }
+.top { justify-content: space-between; }
+#entries { list-style: none; margin-top: 24px; padding: 0; }
+#entries:empty::before { content: "Your commands will appear here."; display: block; padding: 36px; color: var(--muted); text-align: center; }
+li { padding: 18px 22px; overflow-wrap: anywhere; }
+li + li { border-top: 1px solid var(--line); }
+li small { display: block; color: var(--muted); margin-bottom: 6px; }
+li p { white-space: pre-wrap; }
+dialog { width: min(92%, 460px); color: var(--ink); padding: 24px; overflow-y: auto; }
+dialog::backdrop { background: #111d3e63; }
+dialog p { font-size: 14px; margin: 10px 0 0; }
+dialog label { display: block; margin-top: 17px; font-size: 14px; font-weight: 600; }
+dialog .primary { margin-top: 22px; width: 100%; }
+dialog input:not([type=checkbox]), dialog select { display: block; width: 100%; margin-top: 7px; padding: 10px; font-weight: 400; }
+dialog input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); margin:0; }
+@media(max-width:930px) {
+  main { width:92%; }
+  .tiles input { width: 1px; height: 1px; opacity:0; }
+  #wave { width: 40%; }
+}
+@media(max-width:740px) {
+  .tiles { grid-template-columns:repeat(2, 1fr); gap: 9px; }
+  .tiles label { padding: 12px; }
+  .tiles label span { margin-top:5px; }
+  #wave, .hint, #engine { display:none; }
+  main { padding-top:18px; }
+  .hero { padding-bottom:20px; }
+  nav { margin-left: auto; }
+  #settings { margin: 0; }
+  .identity { font-size:18px; gap: 7px; }
+  header .bar { min-height:60px; }
+  .target { padding: 8px 10px 8px 16px; gap: 8px; }
+  textarea { font-size: 18px; padding: 14px 16px 0; min-height: 86px; }
+  .actions { padding: 12px; }
+  #examples { gap: 6px; margin-top:12px; }
+  #examples button { font-size:12px; padding: 6px 9px; }
+  #modes { margin-top:20px; }
+  #review, dialog { padding: 16px; }
+}
+@media(max-width:520px) {
+  nav button, #settings { font-size: 13px; padding: 8px; }
+  nav button svg, .target label svg, #examples span, kbd { display:none; }
+  .bar, nav { gap: 2px; }
+  .identity img { width: 27px; height: 27px; }
+  .hero p { font-size:14px; }
+  .tiles strong { font-size: 14px; }
+  .tiles label { padding: 12px 9px; }
+  .tiles label span, footer .bar { font-size: 12px; }
+  #mic, #submit { padding: 11px; }
+  #status { margin-left: 6px; }
+}

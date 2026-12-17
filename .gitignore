@@ -1,0 +1,5 @@
+dist/
+*.syso
+*.exe
+__pycache__/
+.env
