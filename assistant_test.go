@@ -209,3 +209,38 @@ func TestVoiceTargetAtSpeechStart(t *testing.T) {
 	v.send(voiceEvent{kind: "final", text: "stop listening"})
 	awaitVoice(t, done)
 }
+
+func TestPauseKeepsContextAndForgetClearsIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	prior := make(chan string, 4)
+	playing := make(chan context.Context, 4)
+	v := conversation{ctx: ctx, events: make(chan voiceEvent, 16), settle: time.Millisecond,
+		publish: func(string, string) {},
+		answer:  func(_ context.Context, _, previous string) (string, error) { prior <- previous; return "Blue", nil },
+		say:     func(ctx context.Context, _ string) error { playing <- ctx; <-ctx.Done(); return ctx.Err() },
+	}
+	done := make(chan string, 1)
+	go func() { done <- v.loop() }()
+	emit := func(text string) { v.send(voiceEvent{kind: "final", text: text}) }
+	emit("OpenDive describe the sky")
+	if awaitVoice(t, prior) != "" {
+		t.Fatal("unexpected context")
+	}
+	first := awaitVoice(t, playing)
+	emit("stop talking")
+	awaitVoice(t, first.Done())
+	emit("OpenDive make it shorter")
+	if previous := awaitVoice(t, prior); !strings.Contains(previous, "describe the sky") || !strings.Contains(previous, "Blue") {
+		t.Fatal(previous)
+	}
+	second := awaitVoice(t, playing)
+	emit("forget that")
+	awaitVoice(t, second.Done())
+	emit("OpenDive what about sunsets")
+	if awaitVoice(t, prior) != "" {
+		t.Fatal("forgotten context persisted")
+	}
+	emit("stop listening")
+	awaitVoice(t, done)
+}

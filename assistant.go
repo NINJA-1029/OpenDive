@@ -22,6 +22,7 @@ type voiceStatus struct {
 	Active bool   `json:"active"`
 	Phase  string `json:"phase"`
 	Reply  string `json:"reply"`
+	Vendor string `json:"vendor,omitempty"`
 }
 
 func (c *companion) status() voiceStatus {
@@ -46,7 +47,7 @@ func (c *companion) update(v *conversation, phase, reply string) {
 	if c.current != v {
 		return
 	}
-	c.state = voiceStatus{true, phase, reply}
+	c.state.Phase, c.state.Reply = phase, reply
 }
 
 type voiceEvent struct {
@@ -121,7 +122,7 @@ func (s *service) startAssistant(r request) error {
 		v.answer = func(ctx context.Context, q, prior string) (string, error) { return voiceAnswer(ctx, p, q, prior) }
 	}
 	c.current = v
-	c.state = voiceStatus{true, "Starting", ""}
+	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
 	go func() {
 		defer cancel()
 		go func() {
@@ -377,7 +378,7 @@ func (v *conversation) loop() string {
 				if words == "" {
 					continue
 				}
-				if words != "stop" && words != "stop listening" && words != "cancel" &&
+				if words != "stop" && words != "stop listening" && words != "cancel" && words != "forget that" && words != "stop talking" &&
 					(phase == "Speaking" || time.Now().Before(echoUntil)) && strings.Contains(" "+echo+" ", " "+words+" ") {
 					continue
 				}
@@ -394,7 +395,17 @@ func (v *conversation) loop() string {
 				switch normalizedSpeech(cmd) {
 				case "stop listening", "go to sleep", "turn off microphone", "end session":
 					return ""
-				case "stop", "stop talking", "stop speaking", "hold on", "cancel", "never mind", "nevermind", "quiet", "pause", "forget that":
+				case "stop talking", "stop speaking", "hold on", "quiet", "pause":
+					// Preserve only addressed context, with its existing expiry.
+					if phase == "Thinking" || phase == "Speaking" {
+						listen()
+					}
+					cancel()
+					bound = false
+					pending, current = "", ""
+					set("Listening", "")
+					continue
+				case "stop", "cancel", "never mind", "nevermind", "forget that":
 					cancel()
 					bound = false
 					pending, current, prior, echo = "", "", "", ""

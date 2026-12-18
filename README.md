@@ -16,7 +16,7 @@ The interface opens in a Microsoft Edge or Chrome app window. A current default 
 
 ## Continuous assistant
 
-Choose **Start listening** once. The console minimizes into a translucent, always-on-top island on Windows. Wait for **Listening**, then speak normally. Most local commands work directly. Say “OpenDive” before typing or asking a model a question. Click the island to reopen the console. The square ends the session. You can disable automatic minimization in **Settings**. Keep the browser window open while working in other apps.
+Choose **Start listening** once. The console minimizes into a translucent, always-on-top island on Windows. Wait for **Listening**, then speak normally. Most local commands work directly. Say “OpenDive” before typing or asking a model a question. Click the island to reopen the console. The square ends the session. If spoken questions are enabled, the island shows the provider below the listening state. You can disable automatic minimization in **Settings**. Keep the browser window open while working in other apps.
 
 | Say | Result |
 | --- | --- |
@@ -26,7 +26,8 @@ Choose **Start listening** once. The console minimizes into a translucent, alway
 | “Next tab”, “new tab”, “zoom in”, “reset zoom” | Control the active Chrome, Edge, Brave or Firefox window |
 | “Volume down”, “next track”, “toggle playback” | Send a Windows volume or media key |
 | “What time is it?”, “What day is it?” | Get a local spoken answer |
-| “Cancel” or “never mind” | Interrupt the turn and clear follow-up context |
+| “Stop talking” or “hold on” | Pause speech and keep recent question context for a follow-up |
+| “Cancel”, “forget that” or “never mind” | Interrupt the turn and clear follow-up context |
 | “Stop listening” or “go to sleep” | End the voice session |
 
 A short pause groups local command fragments. Keep the cue and your question in one utterance. A new phrase replaces a pending cued request. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Say “OpenDive” and ask a follow-up within 45 seconds to use recent conversational context. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.

@@ -85,8 +85,9 @@ function voiceUI(state={}) {
   $('greeting').textContent = active ? state.phase+'…' : 'How can I help?';
   $('voiceAnswer').hidden = !state.reply;
   $('voiceAnswer').textContent = state.reply || '';
-  const questions = allowCloud || provider.vendor==='local';
-  const cue = 'Say “OpenDive” for '+names[provider.vendor]+' questions.';
+  const vendor = state.vendor || (allowCloud || provider.vendor==='local' ? provider.vendor : 'offline');
+  const questions = vendor!=='offline';
+  const cue = 'Say “OpenDive” for '+names[vendor]+' questions.';
   $('voiceHintMain').textContent = active ?
     (questions ? cue+' ' : 'Local commands only. ')+'Say “stop listening” to end.' :
     (questions ? 'Local commands run automatically. '+cue :

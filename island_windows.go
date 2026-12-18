@@ -138,16 +138,17 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 				continue
 			}
 			animated := state.Phase == "Hearing" || state.Phase == "Speaking" || state.Phase == "Thinking"
-			if previous == state.Phase && !animated {
+			key := state.Phase + "/" + state.Vendor
+			if previous == key && !animated {
 				continue
 			}
-			if err := paintIsland(h, origin, size, state.Phase, now); err != nil {
+			if err := paintIsland(h, origin, size, state.Phase, state.Vendor, now); err != nil {
 				i.ready.Store(false)
 				s.stop(true)
 				i.restore()
 				return
 			}
-			previous = state.Phase
+			previous = key
 			if !visible {
 				show.Call(h, 8)
 				visible = true
@@ -158,7 +159,13 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 
 // Draw offscreen, then commit one color-keyed, translucent frame. Only the
 // animated states repaint. Outside the capsule the desktop receives clicks.
-func paintIsland(h uintptr, origin, size winPoint, phase string, now time.Time) error {
+// Only fixed labels enter the overlay. Never draw an endpoint, model ID or key.
+var islandProviders = map[string]string{
+	"local": "Local model", "openai": "OpenAI", "responses": "OpenAI Responses",
+	"codex": "Codex CLI", "anthropic": "Anthropic", "gemini": "Google Gemini", "openrouter": "OpenRouter",
+}
+
+func paintIsland(h uintptr, origin, size winPoint, phase, vendor string, now time.Time) error {
 	screen, _, _ := winUI.NewProc("GetDC").Call(0)
 	if screen == 0 {
 		return islandUnavailable
@@ -217,9 +224,25 @@ func paintIsland(h uintptr, origin, size winPoint, phase string, now time.Time) 
 	defer sel.Call(dc, before)
 	winGDI.NewProc("SetBkMode").Call(dc, 1)
 	winGDI.NewProc("SetTextColor").Call(dc, 0xfff7f1)
-	label, _ := syscall.UTF16PtrFromString(phase)
-	area := winRect{int32(px(66)), 0, int32(px(196)), size.y}
-	winUI.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(label)), ^uintptr(0), uintptr(unsafe.Pointer(&area)), 0x24)
+	draw := func(text string, top, bottom int) {
+		label, _ := syscall.UTF16PtrFromString(text)
+		area := winRect{int32(px(62)), int32(px(top)), int32(px(196)), int32(px(bottom))}
+		winUI.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(label)), ^uintptr(0), uintptr(unsafe.Pointer(&area)), 0x8024)
+	}
+	if destination := islandProviders[vendor]; destination != "" {
+		draw(phase, 4, 25)
+		small, _, _ := winGDI.NewProc("CreateFontW").Call(^px(12)+1, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
+		if small == 0 {
+			return islandUnavailable
+		}
+		sel.Call(dc, small)
+		winGDI.NewProc("SetTextColor").Call(dc, 0xc8f672)
+		draw(destination, 24, 41)
+		sel.Call(dc, font)
+		del.Call(small)
+	} else {
+		draw(phase, 0, 46)
+	}
 	color.Call(dc, 0x322339)
 	rect.Call(dc, px(203), px(6), px(237), px(40), px(34), px(34))
 	color.Call(dc, 0xae9aff)

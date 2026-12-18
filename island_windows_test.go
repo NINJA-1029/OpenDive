@@ -34,8 +34,10 @@ func TestIslandSurface(t *testing.T) {
 	}
 	defer winUI.NewProc("DestroyWindow").Call(h)
 	for _, phase := range []string{"Starting", "Listening", "Hearing", "Thinking", "Speaking"} {
-		if err := paintIsland(h, winPoint{10, 10}, winPoint{246, 46}, phase, time.Now()); err != nil {
-			t.Fatal(phase, err)
+		for _, vendor := range []string{"offline", "responses", "local"} {
+			if err := paintIsland(h, winPoint{10, 10}, winPoint{246, 46}, phase, vendor, time.Now()); err != nil {
+				t.Fatal(phase, vendor, err)
+			}
 		}
 	}
 }
