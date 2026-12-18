@@ -5,25 +5,169 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * 1'
 
 permissions:
   contents: read
 
+concurrency:
+  group: opendive-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    runs-on: windows-latest
-    timeout-minutes: 15
+  regression:
+    name: Go regression and vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: |
+          gofmt -l . > "$RUNNER_TEMP/format"
+          cat "$RUNNER_TEMP/format"
+          test ! -s "$RUNNER_TEMP/format"
+          go vet ./...
+          go test -shuffle=on -count=1 -cover -timeout=3m ./...
+
+  race:
+    name: Race detector and concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - *checkout
+      - *go
+      - run: go test -race -count=1 -timeout=4m ./...
+
+  focused:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Voice and recovery
+            pattern: '^Test(Voice|Pause|Audio|Controller|ExpiredController|Wake|Speech|Playback|RepeatedPlayback)'
+          - suite: Privacy and authentication
+            pattern: '^Test(ConsoleSessionBoundary|Loopback|VoicePrivacy|VoiceProvider|VoiceDrops|Spoken|OnlyAddressed|History|RejectUnsafe|MCP)'
+          - suite: Providers and rate limits
+            pattern: '^Test(Provider|Vision|Responses|Codex|LocalWave|LocalTranscript|StopDuringProvider)'
+    steps:
+      - *checkout
+      - *go
+      - name: Repeat suite in shuffled order
+        env:
+          PATTERN: ${{ matrix.pattern }}
+        run: |
+          go test -list "$PATTERN" . | grep '^Test'
+          go test -v -shuffle=on -count=3 -timeout=3m -run "$PATTERN" .
+
+  stability:
+    name: Stability and resource usage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *go
+      - name: Benchmark CPU time and memory allocations
+        shell: bash
+        run: |
+          go test -run '^TestFramePollingCost$' -bench . -benchmem -count=3 . | tee "$RUNNER_TEMP/bench"
+          sed 's/^/    /' "$RUNNER_TEMP/bench" >> "$GITHUB_STEP_SUMMARY"
+      - name: Stress concurrent streams and session cancellation
+        env:
+          REPEATS: ${{ github.event_name == 'schedule' && '300' || '5' }}
+        run: go test -race -shuffle=on -count="$REPEATS" -timeout=14m -run '^Test(StreamConcurrent|StreamRestart|ControllerRecovery|VoiceStop|AudioSessionRecovery|StopDuringProvider)' .
+
+  browser:
+    name: Chromium console
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *go
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15.3'
+      - run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/requirements.txt
+          python -m playwright install --only-shell chromium
+          go build -o "$RUNNER_TEMP/opendive" .
+          python tools/browser_test.py "$RUNNER_TEMP/opendive"
+
+  dependencies:
+    name: Dependency review and Windows vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *go
+      - run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          GOOS=windows GOARCH=amd64 govulncheck ./...
+      - if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  secrets-scan:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+          fetch-depth: 0
+      - name: Scan reachable history with redacted output
+        run: |
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="--full-history HEAD" .
+
+  codeql:
+    name: CodeQL security analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - *checkout
+      - *go
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          go-version: '1.27.5'
-          cache: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          languages: go, javascript-typescript, python, actions
+      - run: GOOS=windows GOARCH=amd64 go build -a -o "$RUNNER_TEMP/OpenDive.exe" .
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          python-version: '3.15.3'
+          output: sarif
+      - name: Block high and critical findings
+        run: python tools/check_sarif.py sarif
+
+  windows:
+    name: Windows tests and package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *go
+      - *python
       - name: Check Windows code
         run: go vet ./...
       - name: Run Windows tests
@@ -43,7 +187,14 @@ jobs:
             throw 'Unexpected product information'
           }
           $info | Format-List ProductName, FileVersion, OriginalFilename
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Verify every package checksum
+        run: |
+          Get-Content dist/SHA256SUMS.txt | ForEach-Object {
+            $digest, $file = $_ -split '  ', 2
+            if ((Get-FileHash "dist/$file" -Algorithm SHA256).Hash -ne $digest) { throw "Invalid checksum for $file" }
+          }
+      - if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OpenDive-Windows-x64
           if-no-files-found: error
@@ -52,3 +203,17 @@ jobs:
             dist/Go-LICENSE.txt
             dist/README.md
             dist/SHA256SUMS.txt
+
+  # Keep the exact status name required by the main branch ruleset.
+  verify:
+    if: always()
+    needs: [regression, race, focused, stability, browser, dependencies, secrets-scan, codeql, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq 'map_values(.result)'
+          echo "$RESULTS" | jq -e 'length > 0 and all(.[]; .result == "success")'
