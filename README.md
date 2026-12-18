@@ -86,7 +86,7 @@ Click **Dictate** or press **Ctrl+Alt+Space** for one utterance. Wait for the li
 
 ## Build and verify
 
-The application uses the Go standard library. The release script uses the Python standard library for Win32 resources and packaging. CI uses Go 1.27.5 and Python 3.12.
+The application uses the Go standard library. The release script uses the Python standard library for Win32 resources and packaging. Windows CI uses Go 1.27.5 and Python 3.15.3. The workflow pins each GitHub Action to a release commit and lists its version beside the pin.
 
 ```powershell
 go vet ./...
