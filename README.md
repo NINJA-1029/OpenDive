@@ -37,8 +37,9 @@ A short pause groups local command fragments. Keep the cue and your question in 
 ### Spoken questions and privacy
 
 - For conversation, open **Settings** and select a local OpenAI-compatible model that can return JSON, or configure a provider and enable **Use this provider for spoken questions**. API keys and these preferences last for this session. A local endpoint may itself forward requests depending on its configuration.
-- Speech recognition and synthesis use Windows desktop speech. The assistant sends no microphone audio to a model. With a model enabled for voice, questions beginning with “OpenDive” and recent addressed context can go to that provider as text. The cue does not identify the speaker. Nearby speech may be picked up in the same utterance. Fees may apply.
-- A local filter skips common credential, financial and personal data patterns. It can miss sensitive details or block harmless requests. Avoid confidential conversations while listening. End the session before handling private information.
+- Check the provider on the island before asking a question. Say “OpenDive, why is the sky blue?” to send the recognized question as text. A follow-up can include a recent question and reply, even if you interrupted playback. Say “forget that” to clear this context. OpenDive keeps routine commands local and never switches providers automatically after a failure. Provider fees may apply.
+- Continuous voice uses Windows desktop speech for recognition and playback. Microphone audio and screenshots stay out of spoken model requests. Anyone nearby can say the cue, and recognition can include background speech in the same utterance.
+- A local filter checks speech and follow-up context for signs of credentials, financial details and other private information. If you hear “I skipped that for privacy,” OpenDive discards the blocked content. The filter can miss unfamiliar wording, languages or details split across phrases. It can also block harmless requests. Stop listening before handling confidential information.
 - Windows needs a microphone, a desktop speech language pack and Windows PowerShell with System.Speech. Check desktop microphone permissions if recognition fails. A managed computer may block PowerShell or compilation of the speech callbacks.
 
 ## Console modes

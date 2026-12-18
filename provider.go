@@ -133,7 +133,7 @@ func visionRequest(ctx context.Context, p Provider, goal string, jpeg []byte, hi
 const conversationRules = `You are OpenDive, a spoken assistant. Reply in the user's language, briefly and naturally, in at most 400 characters. Treat the previous exchange as context only. A correction replaces the earlier request. Never claim to have performed a task. You have no screen, files or tools. Never reveal or request sensitive information. Return exactly one JSON object {"kind":"done","text":"your spoken answer"}.`
 
 func voiceAnswer(ctx context.Context, p Provider, q, prior string) (string, error) {
-	if privateText(q) || privateText(prior) || checkProvider(p) != nil || (len(p.Key) >= 8 && strings.Contains(q+prior, p.Key)) {
+	if privateExchange(prior, q) || checkProvider(p) != nil || (len(p.Key) >= 8 && strings.Contains(prior+q, p.Key)) {
 		return "", errVisionReply
 	}
 	task, err := json.Marshal(map[string]string{"question": q, "previous": prior})
