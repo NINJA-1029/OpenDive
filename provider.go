@@ -127,6 +127,36 @@ func visionRequest(ctx context.Context, p Provider, goal string, jpeg []byte, hi
 	if err != nil {
 		return nil, err
 	}
+	return modelRequest(ctx, p, visionRules, task, jpeg)
+}
+
+const conversationRules = `You are OpenDive, a spoken assistant. Reply in the user's language, briefly and naturally, in at most 400 characters. Treat the previous exchange as context only. A correction replaces the earlier request. Never claim to have performed a task. You have no screen, files or tools. Never reveal or request sensitive information. Return exactly one JSON object {"kind":"done","text":"your spoken answer"}.`
+
+func voiceAnswer(ctx context.Context, p Provider, q, prior string) (string, error) {
+	if privateText(q) || privateText(prior) || checkProvider(p) != nil || (len(p.Key) >= 8 && strings.Contains(q+prior, p.Key)) {
+		return "", errVisionReply
+	}
+	task, err := json.Marshal(map[string]string{"question": q, "previous": prior})
+	if err != nil {
+		return "", err
+	}
+	var a Action
+	if p.Vendor == "codex" {
+		a, err = codexPlanner(ctx, p.Model, task, nil)
+	} else {
+		req, e := modelRequest(ctx, p, conversationRules, task, nil)
+		if e != nil {
+			return "", e
+		}
+		a, err = sendModel(ctx, p, req)
+	}
+	if err != nil || a.Kind != "done" || validate(a, true) != nil {
+		return "", errVisionReply
+	}
+	return strings.TrimSpace(a.Text), nil
+}
+
+func modelRequest(ctx context.Context, p Provider, rules string, task, jpeg []byte) (*http.Request, error) {
 	endpoint, err := visionURL(p)
 	if err != nil {
 		return nil, err
@@ -135,26 +165,32 @@ func visionRequest(ctx context.Context, p Provider, goal string, jpeg []byte, hi
 	image := base64.StdEncoding.EncodeToString(jpeg)
 	prompt := obj{"type": "text", "text": string(task)}
 	body := obj{"model": p.Model}
+	content := func(pic, text obj) []obj {
+		if len(jpeg) == 0 {
+			return []obj{text}
+		}
+		return []obj{pic, text}
+	}
 	if p.Vendor == "responses" {
-		body["instructions"] = visionRules
+		body["instructions"] = rules
 		body["store"] = false
 		body["max_output_tokens"] = 2048
 		body["tool_choice"] = "none"
 		body["text"] = obj{"format": obj{"type": "json_object"}}
-		body["input"] = []obj{{"role": "user", "content": []obj{
-			{"type": "input_image", "image_url": "data:image/jpeg;base64," + image, "detail": "high"},
-			{"type": "input_text", "text": "Return one JSON object for this task.\n" + string(task)},
-		}}}
+		body["input"] = []obj{{"role": "user", "content": content(
+			obj{"type": "input_image", "image_url": "data:image/jpeg;base64," + image, "detail": "high"},
+			obj{"type": "input_text", "text": "Return one JSON object for this task.\n" + string(task)},
+		)}}
 	} else if p.Vendor == "anthropic" {
 		pic := obj{"type": "image", "source": obj{"type": "base64", "media_type": "image/jpeg", "data": image}}
-		body["messages"] = []obj{{"role": "user", "content": []obj{pic, prompt}}}
-		body["system"] = visionRules
+		body["messages"] = []obj{{"role": "user", "content": content(pic, prompt)}}
+		body["system"] = rules
 		body["max_tokens"] = 2048
 	} else {
 		pic := obj{"type": "image_url", "image_url": obj{"url": "data:image/jpeg;base64," + image}}
 		body["messages"] = []obj{
-			{"role": "system", "content": visionRules},
-			{"role": "user", "content": []obj{pic, prompt}},
+			{"role": "system", "content": rules},
+			{"role": "user", "content": content(pic, prompt)},
 		}
 		if p.Vendor == "openai" {
 			body["max_completion_tokens"] = 2048
@@ -205,6 +241,10 @@ func planVision(ctx context.Context, p Provider, goal string, jpeg []byte, histo
 	if err != nil {
 		return Action{}, err
 	}
+	return sendModel(ctx, p, req)
+}
+
+func sendModel(ctx context.Context, p Provider, req *http.Request) (Action, error) {
 	resp, err := visionHTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

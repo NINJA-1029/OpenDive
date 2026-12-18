@@ -71,6 +71,72 @@ async function api(route, body={}, timeout=90000) {
 
 let provider = {vendor:'offline', model:'', endpoint:'', key:''};
 let speak = false;
+let voiceActive = false, voiceChanging = false, allowCloud = false, autoFloat = true;
+const tag = crypto.randomUUID().replaceAll('-','').slice(0,16);
+
+function voiceUI(state={}) {
+  const active = !!state.active;
+  const changed = active !== voiceActive;
+  voiceActive = active;
+  document.body.dataset.voice = active ? state.phase : 'Idle';
+  $('assistant').setAttribute('aria-pressed', String(active));
+  $('voiceLabel').textContent = active ? 'Stop listening' : 'Start listening';
+  $('float').hidden = !active;
+  $('greeting').textContent = active ? state.phase+'…' : 'How can I help?';
+  $('voiceAnswer').hidden = !state.reply;
+  $('voiceAnswer').textContent = state.reply || '';
+  const vendor = state.vendor || (allowCloud || provider.vendor==='local' ? provider.vendor : 'offline');
+  const questions = vendor!=='offline';
+  const cue = 'Say “OpenDive” for '+names[vendor]+' questions.';
+  $('voiceHintMain').textContent = active ?
+    (questions ? cue+' ' : 'Local commands only. ')+'Say “stop listening” to end.' :
+    (questions ? 'Local commands run automatically. '+cue :
+      'Local commands run automatically. Anyone nearby can speak.');
+  if (changed) {
+    if (!active) document.title='OpenDive';
+    $('work').hidden = active;
+    if(active) {resetCard(); status('Voice active · Automatic local commands','busy');}
+    else ready();
+    updateControls();
+  }
+}
+async function minimizeVoice() {
+  try {
+    if (document.title==='OpenDive') {
+      document.title='OpenDive '+tag;
+      await new Promise(resolve=>setTimeout(resolve,120));
+    }
+    if (voiceActive) await api('island',{text:tag},4000);
+  }
+  catch { if(voiceActive) status('Voice active · Minimize the window to work in another app'); }
+  finally {document.title='OpenDive';}
+}
+$('float').onclick=minimizeVoice;
+$('assistant').onclick=async()=>{
+  if (voiceChanging || pending || busy || offline) return;
+  const enabled=!voiceActive;
+  voiceChanging=true;
+  const version=++generation;
+  updateControls();
+  try {
+    if(enabled) {
+      document.title='OpenDive '+tag;
+      await new Promise(resolve=>setTimeout(resolve,120));
+      if(version!==generation)return;
+    }
+    const chosen = provider.vendor==='local' || allowCloud ? provider : {vendor:'offline'};
+    await api('assistant',{enabled,text:tag,provider:chosen,cloud:allowCloud},5000);
+    if(version!==generation)return;
+    voiceUI({active:enabled,phase:'Starting'});
+    if (enabled && autoFloat) await minimizeVoice();
+  } catch (error) {
+    if (version===generation) {
+      if (!enabled || error.message.startsWith('Cannot reach')) disconnected();
+      else fault(error);
+    }
+  }
+  finally {document.title='OpenDive';voiceChanging=false;updateControls();}
+};
 let whisper = 'http://127.0.0.1:8080/v1';
 let custom = {instructions:'',speed:'balanced'};
 function preferences(){ return custom; }
@@ -93,15 +159,17 @@ const labelForMode = {preview:'Preview', guide:'Guide me', drive:'Review step', 
 function status(text, state='ready') {
   $('status').textContent = text;
   document.body.dataset.state = state;
+  document.body.classList.toggle('idle',text==='Ready' || text==='Stopped');
 }
 function ready() {
-  status(provider.vendor === 'offline' ? 'Ready · Offline commands' : 'Ready · '+names[provider.vendor]);
+  status('Ready');
 }
 function buttonText(id,text) {
   $(id).lastChild.textContent = text;
 }
 function updateControls() {
-  const locked = busy || !!pending || offline;
+  const locked = busy || !!pending || offline || voiceActive || voiceChanging;
+  $('assistant').disabled = busy || !!pending || offline || voiceChanging || listening || studio.handsfree;
   for (const el of $('work').elements) el.disabled = locked;
   $('submit').disabled = locked || (listening && !studio.handsfree);
   $('settings').disabled = locked;
@@ -110,9 +178,11 @@ function updateControls() {
   $('wav').disabled = locked || listening;
   studio.controls();
   $('mic').setAttribute('aria-pressed', String(listening));
-  buttonText('mic',listening ? 'Stop listening' : 'Dictate');
-  $('micHint').textContent = listening ? 'Listening…' : 'Ctrl + Alt + Space';
-  $('submitText').textContent = busy ? 'Working…' : labelForMode[mode()];
+  $('mic').title = listening ? 'Stop dictation' : 'Dictate (Ctrl + Alt + Space)';
+  $('mic').setAttribute('aria-label',listening ? 'Stop dictation' : 'Dictate');
+  $('submit').title = busy ? 'Working…' : labelForMode[mode()];
+  $('submit').setAttribute('aria-label',$('submit').title);
+  updateTarget();
 }
 function page(name='console') {
   currentPage = name;
@@ -123,6 +193,8 @@ function page(name='console') {
     else $(nav).removeAttribute('aria-current');
   }
   studio.show();
+  if (name==='live' && !offline) refresh();
+  if (name==='activity') studio.resetTasks();
 }
 for (const nav of ['console','activity','live']) $(nav).onclick = () => page(nav);
 $('running').onclick = () => {if (!busy && !pending) page('live');};
@@ -133,15 +205,15 @@ $('clear').onclick = async () => {
   catch(error) {status(error.message,'error');}
 };
 
-function remember(text, task=null) {
+function remember(task) {
   const item = document.createElement('li');
   const stamp = document.createElement('small');
   const result = document.createElement('p');
   const title = document.createElement('strong');
-  stamp.textContent = task ? [task.source==='mcp'?'MCP':'Desktop', task.mode, task.state, task.ms != null ? task.ms+' ms' : ''].filter(Boolean).join('  ·  ') :
-    new Date().toLocaleTimeString()+'  ·  '+mode();
-  title.textContent = task ? task.goal : goal.value;
-  result.textContent = text;
+  stamp.textContent = [task.source==='mcp'?'MCP':'Desktop', task.mode, task.state,
+    task.ms != null ? task.ms+' ms' : ''].filter(Boolean).join('  ·  ');
+  title.textContent = task.goal;
+  result.textContent = task.result || '';
   item.append(stamp,title,result);
   const log = $('entries');
   log.prepend(item);
@@ -177,13 +249,32 @@ function fault(error) {
   reveal('error','Couldn’t complete the request','',error.message);
 }
 
+let choosing = false;
+function updateTarget() {
+  const required = mode()!=='preview' || provider.vendor!=='offline';
+  const show = required || choosing || !!target.value;
+  if (show && $('targetRow').hidden && !offline && !busy && !pending) refresh();
+  $('targetRow').hidden = !show;
+  $('pick').hidden = required;
+  $('pick').setAttribute('aria-expanded',String(show));
+  $('pick').title = show ? 'Remove target' : 'Choose a window';
+  $('pick').setAttribute('aria-label',$('pick').title);
+}
+$('pick').onclick = () => {
+  choosing = $('targetRow').hidden;
+  if (!choosing) target.value = '';
+  updateTarget();
+  if (choosing) target.focus();
+};
+let refreshID = 0;
 async function refresh() {
+  const id = ++refreshID;
   const previous = target.value;
   $('refresh').disabled = true;
   $('rescan').disabled = true;
   try {
     const {windows} = await api('windows');
-    if (busy || pending) return;
+    if (id!==refreshID || busy || pending || offline || voiceActive) return;
     target.replaceChildren(new Option('Choose a window',''));
     for (const win of windows || []) {
       target.add(new Option(win.title+' · '+win.app,win.id));
@@ -191,19 +282,12 @@ async function refresh() {
     if (previous) target.value = previous;
     if (target.selectedIndex < 0) target.selectedIndex = 0;
     studio.windows(windows || []);
-  } catch (error) { fault(error); }
+  } catch (error) { if (id===refreshID && !offline && !voiceActive && !pending && !busy) fault(error); }
   finally { $('refresh').disabled = busy || !!pending || offline; studio.controls(); }
 }
 $('refresh').onclick = refresh;
 $('work').onchange = () => {if (!pending && !busy) { resetCard(); updateControls(); }};
 $('work').oninput = () => {if (!pending && !busy) resetCard();};
-$('examples').onclick = e => {
-  if (e.target.tagName === 'BUTTON') {
-    resetCard();
-    goal.value = e.target.textContent;
-    goal.focus();
-  }
-};
 goal.onkeydown = e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -217,11 +301,13 @@ function configureVendor() {
   const remote = vendor !== 'offline';
   const current = vendor === provider.vendor;
   $('online').hidden = !remote;
+  $('cloudGroup').hidden = local || !remote;
+  $('cloudVoice').checked = current && allowCloud;
   $('offlineHint').hidden = remote;
   $('model').required = remote && vendor!=='codex';
   $('keyField').hidden = vendor==='codex';
   $('codexHint').hidden = vendor!=='codex';
-  $('server').hidden = !local;
+  $('localHint').hidden = $('server').hidden = !local;
   $('endpoint').required = local;
   $('keyLabel').textContent = local ? 'API key (optional)' : 'API key';
   $('secret').required = remote && !local && vendor!=='codex';
@@ -230,13 +316,16 @@ function configureVendor() {
   $('endpoint').value = local ? (provider.endpoint || 'http://127.0.0.1:11434/v1') : '';
 }
 $('vendor').onchange = configureVendor;
+$('endpoint').oninput = () => { $('secret').value = ''; };
 $('settings').onclick = () => {
   $('vendor').value = provider.vendor;
   $('speak').checked = speak;
+  $('autoFloat').checked = autoFloat;
   $('whisper').value = whisper;
   $('speed').value = custom.speed;
   $('instructions').value = custom.instructions;
   configureVendor();
+  for (const section of settings.querySelectorAll('details')) section.open=false;
   settings.showModal();
 };
 $('cancel').onclick = () => settings.close();
@@ -249,7 +338,10 @@ $('prefs').onsubmit = e => {
   whisper = $('whisper').value.trim();
   custom = {instructions:$('instructions').value.trim(),speed:$('speed').value};
   studio.controls();
-  buttonText('engine',names[provider.vendor]);
+  autoFloat = $('autoFloat').checked;
+  allowCloud = !$('cloudGroup').hidden && $('cloudVoice').checked;
+  voiceUI();
+  updateControls();
   settings.close();
   resetCard();
   ready();
@@ -325,10 +417,9 @@ async function display(data,version) {
     reveal(phase,mode() === 'preview' ? 'Preview' : 'Result',context,result);
     if (image) await inspectImage(image,data.point,version);
     if (version !== generation) return;
-    remember(result);
     client = null;
     ready();
-    if (speak && result) api('speak',{text:result.slice(0,900)}).catch(error => status(error.message,'error'));
+    if (speak && result && !/^type /i.test(result)) api('speak',{text:result.slice(0,900)}).catch(error => status(error.message,'error'));
     return;
   }
   if (!ticket || !['approve','share'].includes(phase)) throw new Error('Invalid review response.');
@@ -386,7 +477,7 @@ async function dismissReview() {
   catch(error) { if(version===generation){cancelLocal(); fault(error);} }
 }
 function cancelLocal(all=false) {
-  if (all) studio.reset();
+  if (all) {studio.reset();voiceUI();}
   client = null;
   generation++;
   pending = null;
@@ -396,12 +487,20 @@ function cancelLocal(all=false) {
   status('Stopped');
 }
 async function stop() {
-  cancelLocal(true);
+  cancelLocal();
+  status('Stopping…','busy');
   const version = generation;
   busy = true;
   updateControls();
-  try { await api('stop',{},5000); }
-  catch (error) { if (generation === version) {client=null; fault(error);} }
+  try {
+    await api('stop',{},5000);
+    if (generation===version) {
+      generation++;
+      studio.reset();
+      voiceUI();
+      status(offline ? 'Stopped · Reconnecting…' : 'Stopped');
+    }
+  } catch { if (generation===version) disconnected(); }
   finally { if (generation === version) {busy = false; updateControls();} }
 }
 $('stop').onclick = stop;
@@ -416,14 +515,42 @@ $('mic').onclick = async () => {
   finally { $('mic').disabled = busy || !!pending || offline; }
 };
 
+function disconnected() {
+  offline = true;
+  cancelLocal();
+  studio.reset();
+  if (settings.open) settings.close();
+  document.body.classList.add('disconnected');
+  $('greeting').textContent = 'Connection lost';
+  $('voiceAnswer').textContent = '';
+  $('voiceAnswer').hidden = $('float').hidden = true;
+  $('voiceHintMain').textContent = 'Microphone and sharing status unknown. Press Esc to stop locally.';
+  status('Disconnected · Stop unconfirmed','error');
+  api('stop',{},4000).catch(()=>{});
+}
 let failures = 0;
 async function poll() {
   try {
     const version = generation;
+    const review = pending;
+    // After a disconnect require a confirmed stop before renewing the session.
+    if (offline) await api('stop',{},4000);
     const data = await api('status',{},4000);
+    if (offline && version===generation) {
+      offline=false;
+      document.body.classList.remove('disconnected');
+      voiceUI(data.assistant);
+      updateControls();
+      ready();
+    }
+    if (review && pending===review && !busy && version===generation && data.reviewPending===false) {
+      cancelLocal();
+      status('Review ended. Submit again to start a new review.');
+    }
     failures = 0;
     if (data.stopped && version === generation) cancelLocal(true);
     studio.sync(data, version===generation);
+    if (!voiceChanging && version===generation) voiceUI(data.assistant);
     const active = !!data.listening;
     if (listening !== active) {
       listening = active;
@@ -445,20 +572,14 @@ async function poll() {
       } else if (data.voiceError) fault(new Error(data.voiceError));
     }
   } catch {
-    if (++failures >= 3) {
-      offline = true;
-      cancelLocal(true);
-      status('Disconnected. Reopen OpenDive.','error');
-      return;
-    }
+    if (++failures >= 3 && !offline) disconnected();
   }
-  setTimeout(poll,1000);
+  setTimeout(poll, offline ? 4000 : voiceActive && !document.hidden ? 300 : 1000);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   updateControls();
   ready();
-  refresh();
   poll();
 });
 

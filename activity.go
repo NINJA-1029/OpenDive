@@ -40,6 +40,15 @@ type activity struct {
 	pulse    string
 }
 
+// Keep literal typing in the active review only. Activity is also returned
+// to paired clients for their own tasks, including while a step is pending.
+func historyText(text string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "type ") {
+		return "Type text (hidden)"
+	}
+	return text
+}
+
 func (a *activity) closedLocked(state, detail string) {
 	if a.cancel != nil {
 		a.cancel()
@@ -47,7 +56,7 @@ func (a *activity) closedLocked(state, detail string) {
 	if len(a.jobs) > 0 && a.jobs[0].ID == a.running {
 		j := &a.jobs[0]
 		j.State = state
-		j.Result = detail
+		j.Result = historyText(detail)
 		j.MS = time.Since(j.start).Milliseconds()
 	}
 	a.cancel = nil
@@ -102,6 +111,10 @@ func (s *service) taskStep(ctx context.Context, op string, r request, owner stri
 		a.review = nil
 	}
 	if op == "start" {
+		if s.assistant.status().Active {
+			a.mu.Unlock()
+			return reply{}, empty, errors.New("pause the voice assistant first")
+		}
 		if a.running != "" {
 			a.mu.Unlock()
 			return reply{}, empty, errors.New("finish or cancel the current review first")
@@ -119,7 +132,7 @@ func (s *service) taskStep(ctx context.Context, op string, r request, owner stri
 			src = "mcp"
 		}
 		a.running = secret()[:16]
-		a.jobs = append([]taskStatus{{ID: a.running, Goal: r.Goal, Mode: r.Mode, Source: src, owner: owner, start: time.Now()}}, a.jobs...)
+		a.jobs = append([]taskStatus{{ID: a.running, Goal: historyText(r.Goal), Mode: r.Mode, Source: src, owner: owner, start: time.Now()}}, a.jobs...)
 		if len(a.jobs) > 60 {
 			a.jobs = a.jobs[:60]
 		}
@@ -134,7 +147,7 @@ func (s *service) taskStep(ctx context.Context, op string, r request, owner stri
 			return reply{}, empty, errors.New("external task cannot be redirected")
 		}
 		if op == "steer" {
-			j.Goal = r.Goal
+			j.Goal = historyText(r.Goal)
 		}
 	}
 	a.ticket = ""
@@ -157,7 +170,7 @@ func (s *service) taskStep(ctx context.Context, op string, r request, owner stri
 	}
 	j := &a.jobs[0]
 	j.MS = time.Since(j.start).Milliseconds()
-	j.Result = out.Label
+	j.Result = historyText(out.Label)
 	j.State = out.Phase
 	if out.Phase == "done" {
 		a.closedLocked("done", out.Label)

@@ -21,3 +21,11 @@ func speak(context.Context, string) error                   { return unavailable
 func watchTalk(context.Context, func())                     {}
 func openUI(url string) error                               { fmt.Println(url); return nil }
 func showError(m string)                                    { fmt.Println(m) }
+
+type islandHost struct{}
+
+func (*islandHost) run(context.Context, *service) {}
+func (*islandHost) minimize(string) error         { return unavailable }
+func (*islandHost) alive() bool                   { return false }
+
+func (*islandHost) bind(string) error { return unavailable }

@@ -88,6 +88,9 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	startMu     sync.Mutex
+	assistant   companion
+	island      islandHost
 	raw         effects
 	stream      windowStream
 	watch       watcher
@@ -104,7 +107,7 @@ type service struct {
 }
 
 func (s *service) stop(key bool) {
-	active := s.stream.Status().Active
+	active := s.assistant.stop() || s.stream.Status().Active
 	s.endStream()
 	active = s.hands.stop() || active
 	active = s.dismiss(false) || active
@@ -120,12 +123,14 @@ func (s *service) status() any {
 	v := map[string]any{"listening": a.listening, "transcript": a.transcript, "voiceError": a.problem, "stopped": a.stopped}
 	a.transcript, a.problem, a.stopped = "", "", false
 	a.mu.Unlock()
+	v["assistant"] = s.assistant.status()
 	v["stream"] = s.stream.Status()
 	v["watch"] = s.watch.status()
 	v["handsfree"] = s.hands.running()
 	v["mcp"] = s.link.active()
 	v["tasks"] = s.activity.list("")
 	s.activity.mu.Lock()
+	v["reviewPending"] = s.activity.ticket != ""
 	if s.activity.review != nil {
 		v["client"] = s.activity.review
 		s.activity.review = nil
@@ -137,8 +142,36 @@ func (s *service) status() any {
 }
 
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
+	// Serialize conflicting mode starts. Stop and status never wait for this lock.
 	switch op {
+	case "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
+		s.startMu.Lock()
+		defer s.startMu.Unlock()
+		if s.detached.Load() || s.ctx.Err() != nil {
+			return nil, errors.New("reopen the console first")
+		}
+	}
+	if s.assistant.status().Active {
+		switch op {
+		case "voice", "speak", "stream", "handsfree", "start", "watch", "connect":
+			return nil, errors.New("pause the voice assistant first")
+		}
+	}
+	switch op {
+	case "assistant":
+		if !r.Enabled {
+			s.assistant.stop()
+			break
+		}
+		_ = s.island.bind(r.Text)
+		return struct{}{}, s.startAssistant(r)
+	case "island":
+		if !s.assistant.status().Active {
+			return nil, errors.New("start voice first")
+		}
+		return struct{}{}, s.island.minimize(r.Text)
 	case "status":
+		s.last.Store(time.Now().Unix())
 		s.detached.Store(false)
 		return s.status(), nil
 	case "detach":
@@ -151,7 +184,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		})
 	case "stream":
 		s.endStream()
-		return struct{}{}, s.stream.Start(s.ctx, s.raw, r.ID, r.FPS)
+		return struct{}{}, s.stream.startSelected(s.ctx, s.raw, r.ID, r.Text, r.FPS)
 	case "unstream":
 		s.endStream()
 	case "frame":
@@ -169,7 +202,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	case "dismiss":
 		s.dismiss(false)
 	case "voice":
-		if s.hands.running() {
+		if s.hands.running() || s.assistant.status().Active {
 			return nil, errors.New("turn off hands-free listening first")
 		}
 		s.audio.start(s.ctx, true, "")
@@ -248,7 +281,6 @@ func (s *service) handler() http.Handler {
 			enc.Encode(map[string]string{"error": "invalid or oversized request"})
 			return
 		}
-		s.last.Store(time.Now().Unix())
 		out, err := s.dispatch(r.Context(), strings.TrimPrefix(r.URL.Path, "/api/"), input)
 		if err != nil {
 			w.WriteHeader(400)
@@ -257,6 +289,12 @@ func (s *service) handler() http.Handler {
 		}
 		enc.Encode(out)
 	})
+}
+
+// Background browser timers can run only once per minute. Allow for that,
+// but a stale window handle or frame request must never keep capture alive.
+func (s *service) expired(now time.Time) bool {
+	return now.Unix()-s.last.Load() >= 90
 }
 
 func (s *service) monitor() {
@@ -279,7 +317,8 @@ func (s *service) monitor() {
 				s.disconnect()
 				s.watch.stop()
 			}
-			if now.Unix()-s.last.Load() > 100 {
+			if s.expired(now) {
+				s.stop(false)
 				s.quit()
 				return
 			}
@@ -314,10 +353,13 @@ func main() {
 		showError("OpenDive could not open a browser. Install Microsoft Edge or set a default browser.")
 		cancel()
 	}
+	go s.island.run(ctx, s)
 	go s.monitor()
 	go watchPushToTalk(ctx, s)
 	go watchTalk(ctx, func() {
-		if s.hands.running() {
+		s.startMu.Lock()
+		defer s.startMu.Unlock()
+		if s.hands.running() || s.assistant.status().Active {
 			return
 		}
 		if !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {

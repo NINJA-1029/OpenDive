@@ -7,20 +7,20 @@
   <link rel="icon" href="logo.svg">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="live.css">
+  <link rel="stylesheet" href="night.css">
   <script defer src="app.js"></script>
   <script defer src="live.js"></script>
 </head>
-<body>
+<body data-page="console">
   <header>
     <div class="bar">
-      <div class="identity"><img src="logo.svg" width="34" height="34" alt="">OpenDive</div>
+      <button class="identity" id="console" aria-label="OpenDive home" aria-current="page"><img src="logo.svg" width="34" height="34" alt="">OpenDive</button>
       <nav aria-label="Pages">
-        <button id="console" aria-current="page" data-icon="command">Console</button>
         <button id="live" data-icon="live">Live</button>
-        <button id="activity" data-icon="history">Activity</button>
+        <button id="activity" data-icon="history" title="Activity" aria-label="Activity"></button>
       </nav>
       <button id="settings" title="Model and voice settings" aria-label="Model and voice settings">
-        <span id="engine" data-icon="chip">Offline</span><span data-icon="tune"></span>
+        <span data-icon="tune"></span>
       </button>
     </div>
   </header>
@@ -30,48 +30,45 @@
         <svg aria-hidden="true" id="wave" viewBox="0 -16 390 140" preserveAspectRatio="none">
           <defs>
             <linearGradient id="ink">
-              <stop stop-color="#5586ff" stop-opacity="0"/>
-              <stop offset=".28" stop-color="#448cff"/>
-              <stop offset=".64" stop-color="#4a46ea"/>
-              <stop offset=".85" stop-color="#7e8bff"/>
-              <stop offset="1" stop-color="#7180fc" stop-opacity="0"/>
+              <stop stop-color="#58edc9" stop-opacity="0"/>
+              <stop offset=".28" stop-color="#63f1cf"/>
+              <stop offset=".64" stop-color="#819aff"/>
+              <stop offset=".85" stop-color="#b396ff"/>
+              <stop offset="1" stop-color="#ac91ff" stop-opacity="0"/>
             </linearGradient>
           </defs>
         </svg>
-        <h1>New command</h1>
-        <p>Choose a window and tell OpenDive what to do.</p>
+        <div id="voicePill">
+          <button id="assistant" type="button" aria-pressed="false">
+            <span class="meters" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span id="voiceLabel">Start listening</span>
+          </button>
+          <button id="float" type="button" hidden data-icon="compact" aria-label="Minimize to island" title="Minimize to island"></button>
+        </div>
+        <h1 id="greeting">How can I help?</h1>
+        <p id="voiceHintMain">Local commands run automatically. Anyone nearby can speak.</p>
+        <p id="voiceAnswer" role="status" hidden></p>
       </div>
       <form id="work" autocomplete="off">
         <div id="composer">
-          <div class="target">
+          <div class="target" id="targetRow" hidden>
             <label for="window" data-icon="window">Target</label>
             <select id="window" aria-label="Target window"><option value="">Choose a window</option></select>
             <button type="button" id="refresh" data-icon="refresh" aria-label="Refresh windows" title="Refresh windows"></button>
           </div>
-          <textarea id="prompt" aria-label="Command" spellcheck="false" maxlength="1800" rows="3" placeholder="Type a command or use your microphone…" required></textarea>
+          <textarea id="prompt" aria-label="Command" spellcheck="false" maxlength="1800" rows="2" placeholder="Type a command…" required></textarea>
           <div class="row actions">
-            <button id="mic" type="button" data-icon="mic">Dictate</button>
-            <button type="button" id="wav" data-icon="file" aria-label="Transcribe WAV with local Whisper" title="Transcribe WAV with local Whisper"></button>
-            <span class="hint" id="micHint"></span>
-            <button type="submit" id="submit" class="primary"><span id="submitText">Preview</span><span data-icon="arrow"></span></button>
+            <select id="mode" name="mode" aria-label="Console mode" title="Console mode">
+              <option value="preview">Preview</option>
+              <option value="guide">Guide</option>
+              <option value="drive">Drive</option>
+              <option value="background">Background</option>
+            </select>
+            <button id="pick" type="button" data-icon="window" aria-expanded="false" aria-controls="targetRow" title="Choose a window" aria-label="Choose a window"></button>
+            <button id="mic" type="button" data-icon="mic" aria-label="Dictate" title="Dictate (Ctrl + Alt + Space)"></button>
+            <button type="submit" id="submit" class="primary" aria-label="Preview" title="Preview" data-icon="arrow"></button>
           </div>
         </div>
-        <div id="examples" class="row">
-          <span>Try</span>
-          <button type="button">Open Notepad</button>
-          <button type="button">Type Hello, world!</button>
-          <button type="button">Scroll down</button>
-          <button type="button">Press Ctrl+S</button>
-        </div>
-        <fieldset id="modes">
-          <legend>Control mode</legend>
-          <div class="tiles">
-            <label><input type="radio" name="mode" value="preview" checked><strong data-icon="eye">Preview</strong><span>See the plan only</span></label>
-            <label><input type="radio" name="mode" value="guide"><strong data-icon="pointer">Guide</strong><span>Show where to act</span></label>
-            <label><input type="radio" name="mode" value="drive"><strong data-icon="mouse">Drive</strong><span>Use mouse and keys</span></label>
-            <label><input type="radio" name="mode" value="background"><strong data-icon="layers">Background</strong><span>Stay in your app</span></label>
-          </div>
-        </fieldset>
       </form>
       <section id="review" tabindex="-1" hidden>
         <div class="row top"><h2 id="step"></h2><button id="dismiss" data-icon="x" aria-label="Dismiss"></button></div>
@@ -134,8 +131,8 @@
           <p id="liveError" role="alert" hidden></p>
         </div>
         <div class="liveOptions">
-          <section class="panel" id="modelPanel">
-            <div class="row top"><h2 data-icon="eye">Watch with AI</h2><span id="watchBadge" class="tag">Off</span></div>
+          <details class="panel" id="modelPanel">
+            <summary class="row top"><h2 data-icon="eye">Watch with AI</h2><span id="watchBadge" class="tag">Off</span></summary>
             <p id="watchHint"></p>
             <button id="chooseModel" data-icon="tune">Choose a model</button>
             <form id="watchForm" autocomplete="off" hidden>
@@ -148,15 +145,15 @@
                 <button type="button" id="unwatch" class="end" hidden>Stop AI</button>
               </div>
             </form>
-          </section>
-          <section class="panel" id="voicePanel">
-            <div class="row top"><h2 data-icon="mic">Hands-free voice</h2><span id="voiceBadge" class="tag">Off</span></div>
+          </details>
+          <details class="panel" id="voicePanel">
+            <summary class="row top"><h2 data-icon="mic">Wake-word dictation</h2><span id="voiceBadge" class="tag">Off</span></summary>
             <p id="voiceHint">Say “OpenDive” followed by a command. Say “OpenDive stop” to interrupt. Speech recognition runs on this PC.</p>
             <label class="check"><input type="checkbox" id="autosubmit">Send voice commands for review</label>
             <button id="listenButton">Start listening</button>
-          </section>
-          <section class="panel" id="bridgePanel">
-            <div class="row top"><h2 data-icon="link">MCP clients</h2><span id="bridgeBadge" class="tag">Off</span></div>
+          </details>
+          <details class="panel" id="bridgePanel">
+            <summary class="row top"><h2 data-icon="link">MCP clients</h2><span id="bridgeBadge" class="tag">Off</span></summary>
             <p id="bridgeHint">Allow connected clients to see live frames and task results, and request actions. Only enable this for trusted clients.</p>
             <label for="clientMode">Client mode</label>
             <select id="clientMode"><option value="preview">Preview</option><option value="guide">Guide</option><option value="drive">Drive</option><option value="background">Background</option></select>
@@ -165,7 +162,7 @@
               <summary>Connect a client</summary>
               <p>Set the server command to the full path of <code>OpenDive.exe</code> and the argument to <code>mcp</code>. Keep this app open while connected.</p>
             </details>
-          </section>
+          </details>
         </div>
       </div>
     </section>
@@ -186,10 +183,10 @@
   <dialog id="preferences" aria-labelledby="prefsTitle">
     <form id="prefs" autocomplete="off">
       <div class="row top">
-        <h2 id="prefsTitle">Model &amp; voice</h2>
+        <h2 id="prefsTitle">Settings</h2>
         <button id="cancel" type="button" data-icon="x" aria-label="Close settings"></button>
       </div>
-      <label>Command engine
+      <label>AI connection
         <select id="vendor">
           <option value="offline">Offline commands</option>
           <option value="local">Local vision model</option>
@@ -209,13 +206,23 @@
           <option value="http://127.0.0.1:1234/v1">LM Studio</option>
           <option value="http://127.0.0.1:8000/v1">vLLM</option>
         </datalist>
+        <p id="localHint" hidden>Say “OpenDive” before each model question. A local server may forward your text and recent context.</p>
         <p id="codexHint" hidden>Uses the signed-in codex.exe on your PATH. Leave model ID blank to use its default. Images are temporarily written to disk.</p>
         <label id="keyField"><span id="keyLabel">API key</span><input type="password" id="secret" autocomplete="off" spellcheck="false"></label>
+        <div id="cloudGroup">
+          <label class="check"><input type="checkbox" id="cloudVoice">Use this provider for spoken questions</label>
+          <p>Say “OpenDive” before each question. The provider receives your question and recent context as text. Anyone nearby can use this cue. Filtering can miss private details.</p>
+        </div>
         <p>Keys stay in memory for this session. Examine screenshots before sharing. With live sharing on, changed frames may be sent automatically. Provider fees may apply.</p>
       </div>
-      <p id="offlineHint">No key needed. Try “next tab”, “zoom in”, “open calculator” or “click 500 500”. Points range from 0 to 1000 across the window. In Guide, try “arrow 100 100 850 850”, “circle 500 500 80”, “highlight 200 200 650 650” or “point 500 500 Save”.</p>
-      <label class="check"><input type="checkbox" id="speak">Speak replies aloud</label>
-      <p>Hold Ctrl + Alt + V or toggle with Ctrl + Alt + Space. Review your transcript before submitting. Esc stops all work.</p>
+      <p id="offlineHint">Try “open Calculator” or “scroll down”. No API key needed.</p>
+      <details id="voiceSettings">
+        <summary>Voice &amp; floating island</summary>
+        <label class="check"><input type="checkbox" id="autoFloat" checked>Minimize to the island when listening starts</label>
+        <label class="check"><input type="checkbox" id="speak">Speak console replies aloud</label>
+        <p>Voice commands run automatically, even in Preview. Say “OpenDive” before typing or asking a model. Anyone nearby can speak. Say “stop listening” or press Esc to stop.</p>
+        <p>For one command, hold Ctrl + Alt + V or toggle dictation with Ctrl + Alt + Space.</p>
+      </details>
       <details id="personalize">
         <summary>Instructions &amp; action speed</summary>
         <label>Instructions for your model<textarea id="instructions" rows="3" placeholder="Explain each step in plain English" maxlength="1200"></textarea></label>
@@ -229,9 +236,10 @@
       <details id="audioSettings">
         <summary>Local WAV transcription</summary>
         <label>Whisper API base URL<input type="url" id="whisper" value="http://127.0.0.1:8080/v1" required></label>
-        <p>The audio file button sends a WAV file to your local Whisper server. It must be running on this PC.</p>
+        <p>Choose a WAV file to send to the Whisper server on this PC.</p>
+        <button type="button" id="wav" data-icon="file">Save and choose WAV</button>
       </details>
-      <button class="primary" type="submit">Save for this session</button>
+      <button class="primary" type="submit">Save settings</button>
     </form>
   </dialog>
 </body>

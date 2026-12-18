@@ -40,7 +40,10 @@ body[data-page=live] main { width:min(94%, 1080px); padding-top:clamp(20px,4vh,4
 #sharing, #liveError { padding:10px 6px 0; overflow-wrap:anywhere; }
 #liveError { color:#aa2341; font-size:14px; }
 .liveOptions { display:grid; gap:13px; align-content:start; }
-.liveOptions section { padding:17px 19px; }
+.liveOptions > details.panel { margin:0; padding:17px 19px; color:var(--ink); }
+.liveOptions > details > summary::after { content:""; width:6px; height:6px; border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin:0 3px 3px 8px; }
+.liveOptions > details[open] > summary::after {transform:rotate(225deg); margin-top:5px}
+.liveOptions .tag {margin-left:auto}
 .liveOptions p, .liveOptions details { color:var(--muted); font-size:13px; margin-top:9px; line-height:1.5; overflow-wrap:anywhere; }
 .liveOptions summary { cursor:pointer; }
 .liveOptions button { margin-top:12px; width:100%; font-size:13px; padding:9px; background:var(--wash); color:#3045bc; }
@@ -84,8 +87,8 @@ body[data-page=live] main { width:min(94%, 1080px); padding-top:clamp(20px,4vh,4
   body[data-page=live] main { max-width:640px; }
 }
 @media (max-width:520px) {
-  .identity { font-size:0; gap:0; }
-  nav { margin:auto; }
+
+
   #monitor .target { padding:8px 10px; gap:6px; }
   #monitor .target label { display:none; }
   #stage { height:clamp(165px,26vh,320px); }
@@ -100,9 +103,8 @@ body[data-page=live] main { width:min(94%, 1080px); padding-top:clamp(20px,4vh,4
   .actions { gap:5px; }
 }
 @media (max-width:365px) {
-  #mic, #submit { padding:10px 8px; gap:6px; }
-  #submit svg, #mic svg { display:none; }
+
   .bar { gap:0; }
   nav button { padding:7px 5px; }
-  .liveOptions section { padding:14px; }
+  .liveOptions > details.panel { padding:14px; }
 }

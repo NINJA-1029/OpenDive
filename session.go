@@ -14,6 +14,7 @@ import (
 )
 
 type request struct {
+	Cloud        bool     `json:"cloud"`
 	Context      string   `json:"context"`
 	FPS          int      `json:"fps"`
 	After        uint64   `json:"after"`
@@ -188,7 +189,7 @@ func (e *engine) observe(ctx context.Context, t *task) (reply, error) {
 	if err := e.target(t); err != nil {
 		return reply{}, err
 	}
-	data, err := e.fx.capture(ctx, t.ID)
+	data, err := e.fx.capture(captureContext(ctx, t.target), t.ID)
 	if err != nil {
 		return reply{}, err
 	}
@@ -360,7 +361,7 @@ func (e *engine) execute(ctx context.Context, t *task) (reply, error) {
 		}
 	}
 	if t.model {
-		now, err := e.fx.capture(ctx, t.ID)
+		now, err := e.fx.capture(captureContext(ctx, t.target), t.ID)
 		if err != nil {
 			return reply{}, err
 		}

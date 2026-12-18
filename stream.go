@@ -21,6 +21,21 @@ type StreamInfo struct {
 	Error    string `json:"error"`
 }
 
+// The native capture backend already checks the selected handle twice.
+// Bind both checks to the approved title without enumerating other windows.
+type captureSelection struct{}
+
+func captureContext(ctx context.Context, selected Window) context.Context {
+	return context.WithValue(ctx, captureSelection{}, selected)
+}
+
+func checkSelection(ctx context.Context, current Window) error {
+	if selected, ok := ctx.Value(captureSelection{}).(Window); ok && selected != current {
+		return errors.New("window changed. Refresh and select the window again")
+	}
+	return ctx.Err()
+}
+
 type streamRun struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -90,6 +105,10 @@ func (s *windowStream) Stop() {
 }
 
 func (s *windowStream) Start(ctx context.Context, fx effects, id string, fps int) error {
+	return s.startSelected(ctx, fx, id, "", fps)
+}
+
+func (s *windowStream) startSelected(ctx context.Context, fx effects, id, title string, fps int) error {
 	if fps < 1 || fps > 5 {
 		return errors.New("choose a stream rate from 1 to 5 frames per second")
 	}
@@ -111,6 +130,9 @@ func (s *windowStream) Start(ctx context.Context, fx effects, id string, fps int
 	probe := task{request: request{ID: id}, model: true}
 	check := engine{fx: fx}
 	err := check.target(&probe)
+	if err == nil && title != "" && title != probe.target.Title {
+		err = errors.New("window title changed. Refresh and select the window again")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run != s.current {
@@ -125,6 +147,7 @@ func (s *windowStream) Start(ctx context.Context, fx effects, id string, fps int
 		return err
 	}
 	s.info = StreamInfo{Active: true, ID: id, Title: probe.target.Title, FPS: fps}
+	run.ctx = captureContext(child, probe.target)
 	go s.pump(run, fx, id, time.Second/time.Duration(fps))
 	return nil
 }

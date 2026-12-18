@@ -235,6 +235,10 @@ func (t winTarget) typeText(ctx context.Context, s string, drive bool) error {
 	if e != nil {
 		return e
 	}
+	return t.typeInto(ctx, s, drive, focus)
+}
+
+func (t winTarget) typeInto(ctx context.Context, s string, drive bool, focus uintptr) error {
 	if protectedEdit(focus) {
 		return errors.New("cannot type into a protected control")
 	}
