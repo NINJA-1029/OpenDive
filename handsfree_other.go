@@ -16,4 +16,6 @@ func conversationSpeech(context.Context, func(string, string)) error { return un
 func foregroundFocus() voiceFocus                                    { return voiceFocus{} }
 func voiceAction(context.Context, Action, voiceFocus) error          { return unavailable }
 
-func newPlayback(context.Context) func(context.Context, string) error { return speak }
+func newPlayback(parent context.Context) (func(context.Context, string) error, <-chan struct{}) {
+	return speak, parent.Done()
+}

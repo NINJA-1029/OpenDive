@@ -30,21 +30,24 @@ func (c *companion) status() voiceStatus {
 	defer c.mu.Unlock()
 	return c.state
 }
-func (c *companion) stop() bool {
+
+// Signal immediately, even from the island's message loop. The HTTP caller
+// can wait for the same session to release its microphone and playback worker.
+func (c *companion) stop() <-chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	active := c.current != nil
-	if active {
-		c.current.cancel()
+	if c.current == nil {
+		c.state = voiceStatus{}
+		return nil
 	}
-	c.current = nil
-	c.state = voiceStatus{}
-	return active
+	c.current.cancel()
+	c.state.Phase, c.state.Reply = "Stopping", ""
+	return c.current.done
 }
 func (c *companion) update(v *conversation, phase, reply string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.current != v {
+	if c.current != v || v.ctx.Err() != nil {
 		return
 	}
 	c.state.Phase, c.state.Reply = phase, reply
@@ -67,15 +70,17 @@ func (f voiceFocus) matches(next voiceFocus) bool {
 }
 
 type conversation struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	events  chan voiceEvent
-	focus   func() voiceFocus
-	act     func(context.Context, Action, voiceFocus) error
-	answer  func(context.Context, string, string) (string, error)
-	say     func(context.Context, string) error
-	publish func(string, string)
-	settle  time.Duration
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	events      chan voiceEvent
+	focus       func() voiceFocus
+	act         func(context.Context, Action, voiceFocus) error
+	providerKey string
+	answer      func(context.Context, string, string) (string, error)
+	say         func(context.Context, string) error
+	publish     func(string, string)
+	settle      time.Duration
 }
 
 func (v *conversation) send(e voiceEvent) {
@@ -111,46 +116,102 @@ func (s *service) startAssistant(r request) error {
 	if c.current != nil {
 		return errors.New("voice is already running")
 	}
+	if s.detached.Load() || s.ctx.Err() != nil {
+		return errors.New("reopen the console first")
+	}
 	s.audio.halt()
 	ctx, cancel := context.WithCancel(s.ctx)
+	say, playbackDone := newPlayback(ctx)
 	v := &conversation{
-		ctx: ctx, cancel: cancel, events: make(chan voiceEvent, 32),
-		focus: foregroundFocus, act: voiceAction, say: newPlayback(ctx), settle: 350 * time.Millisecond,
+		ctx: ctx, cancel: cancel, done: make(chan struct{}), events: make(chan voiceEvent, 32),
+		focus: foregroundFocus, act: voiceAction, say: say, settle: 350 * time.Millisecond,
 	}
 	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
 	if p.Vendor != "offline" {
+		v.providerKey = p.Key
 		v.answer = func(ctx context.Context, q, prior string) (string, error) { return voiceAnswer(ctx, p, q, prior) }
 	}
 	c.current = v
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
+	go c.run(v, conversationSpeech, playbackDone)
+	return nil
+}
+
+func (c *companion) run(v *conversation, recognize func(context.Context, func(string, string)) error, playbackDone <-chan struct{}) {
+	captureDone := make(chan struct{})
 	go func() {
-		defer cancel()
-		go func() {
-			err := conversationSpeech(ctx, func(kind, text string) { v.send(voiceEvent{kind: kind, text: text}) })
-			if ctx.Err() == nil {
-				msg := "The microphone stopped. Start again to reconnect."
-				if err != nil {
-					msg = err.Error()
-				}
-				v.send(voiceEvent{kind: "error", text: msg})
+		defer close(captureDone)
+		err := recognize(v.ctx, func(kind, text string) { v.send(voiceEvent{kind: kind, text: text}) })
+		if v.ctx.Err() == nil {
+			msg := "The microphone stopped. Start again to reconnect."
+			if err != nil {
+				msg = err.Error()
 			}
-		}()
-		problem := v.loop()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.current == v {
-			c.current = nil
-			c.state = voiceStatus{Reply: problem}
+			v.send(voiceEvent{kind: "error", text: msg})
 		}
 	}()
-	return nil
+	problem := v.loop()
+	c.stop()
+	<-captureDone
+	<-playbackDone
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.current = nil
+	c.state = voiceStatus{Reply: problem}
+	close(v.done)
 }
 
 var privateSpeech = regexp.MustCompile(`(?i)\b(pass[ -]?(word|code|phrase)|pin|otp|access code|recovery (code|phrase)|seed phrase|auth(entication)? code|two factor|routing number|ssn|one[ -]?time|verification|security code|secret|token|api[ _-]?key|bearer|ssh[ -]?key|private|sensitive|credentials?|login|sign in|bank(ing)?|account|card|cvv|payment|pay|transfer|purchase|buy|social security|aadhaar|passport|address|phone|e-?mail|clipboard|medical|health record|salary|tax|messages?|inbox|contacts?|screenshot|screen|files?|documents?|upload|share|send|delete|remove|format disk|terminal|powershell|command prompt)\b|@|https?://|[a-z0-9_-]{24,}|(\d[ .-]*){4,}|((zero|one|two|three|four|five|six|seven|eight|nine)[ ,-]+){3}(zero|one|two|three|four|five|six|seven|eight|nine)\b`)
 
-func privateText(s string) bool {
-	return len(s) > 2400 || privateSpeech.MatchString(s) || privateSpeech.MatchString(normalizedSpeech(s)) || strings.IndexFunc(s, unicode.IsControl) >= 0
+// Recognizers can return native-script keywords and decimal digits. Keep this
+// a conservative local heuristic; a cue is still required for every question.
+var privateTerms = regexp.MustCompile(`(?i)contrase[nñ]a|mot de passe|passwort|senha|पासवर्ड|गुप्त कोड|கடவுச்சொல்|密码|密碼|كلمة المرور`)
+var spokenDate = regexp.MustCompile(`(?i)\b(?:[12][0-9]{3}-[0-9]{2}-[0-9]{2}|[a-z]{3,9} [0-9]{1,2},? [12][0-9]{3}|[0-9]{1,2} [a-z]{3,9} [12][0-9]{3})\b`)
+
+// Exempt complete calendar dates only. A bare four-digit value may be a PIN.
+func maskCalendarDate(value string) string {
+	clean := strings.ReplaceAll(value, ",", "")
+	for _, layout := range []string{"2006-01-02", "January 2 2006", "Jan 2 2006", "2 January 2006", "2 Jan 2006"} {
+		if _, err := time.Parse(layout, clean); err == nil {
+			return "date"
+		}
+	}
+	return value
 }
+
+func privateText(s string) bool {
+	if len(s) > 2400 || strings.IndexFunc(s, unicode.IsControl) >= 0 || privateTerms.MatchString(s) {
+		return true
+	}
+	if strings.IndexFunc(s, unicode.IsDigit) >= 0 {
+		s = spokenDate.ReplaceAllStringFunc(s, maskCalendarDate)
+		s = strings.Map(func(r rune) rune {
+			if unicode.IsDigit(r) {
+				return '0'
+			}
+			return r
+		}, s)
+	}
+	return privateSpeech.MatchString(s) || privateSpeech.MatchString(normalizedSpeech(s))
+}
+
+// A recognizer can split a credential at a word boundary. Screen both
+// fragments independently and together, without sending the joined text.
+func privateExchange(prior, q string) bool {
+	return privateText(q) || prior != "" && (privateText(prior) || privateText(prior+" "+q))
+}
+
+func (v *conversation) blocked(prior, raw string) bool {
+	q := raw
+	if rest, ok := wakeCommand(raw); ok {
+		if privateText(raw) {
+			return true
+		}
+		q = rest
+	}
+	return privateExchange(prior, q) || len(v.providerKey) >= 8 && strings.Contains(prior+q, v.providerKey)
+}
+
 func normalizedSpeech(s string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
 }
@@ -224,6 +285,7 @@ func voiceIntent(raw string) (Action, string, bool) {
 	return Action{}, "That step needs the console.", true
 }
 
+const modelErrorReply = "I couldn't get a reply. Check your model settings."
 const privacyReply = "I skipped that for privacy."
 
 // A cue is valid for a single recognition result. Never treat ambient speech
@@ -240,7 +302,7 @@ func modelQuestion(raw string) string {
 }
 
 func (v *conversation) respond(ctx context.Context, q, prior string, focus voiceFocus) string {
-	if privateText(q) || privateText(prior) {
+	if v.blocked(prior, q) {
 		return privacyReply
 	}
 	a, reply, known := voiceIntent(q)
@@ -267,9 +329,9 @@ func (v *conversation) respond(ctx context.Context, q, prior string, focus voice
 	}
 	answer, err := v.answer(ctx, q, prior)
 	if err != nil {
-		return "I couldn't get a reply. Check your model settings."
+		return modelErrorReply
 	}
-	if privateText(answer) {
+	if v.blocked(q, answer) {
 		return privacyReply
 	}
 	return answer
@@ -334,6 +396,9 @@ func (v *conversation) loop() string {
 			current, pending = pending, ""
 			if time.Now().After(until) {
 				prior = ""
+			} else if prior != "" && v.blocked(prior, current) {
+				// Discard before an interruption can promote this turn to context.
+				prior, current = "", "private"
 			}
 			set("Thinking", "")
 			ctx, stop := context.WithTimeout(v.ctx, 45*time.Second)
@@ -417,7 +482,8 @@ func (v *conversation) loop() string {
 				}
 				// A second recognition result replaces a cued phrase. Appending
 				// uncued fragments could leak a bystander into a model request.
-				if privateText(e.text) {
+				if v.blocked(pending, e.text) {
+					prior = ""
 					pending = "private"
 				} else if pending != "private" {
 					_, addressed := wakeCommand(e.text)
@@ -431,7 +497,8 @@ func (v *conversation) loop() string {
 					if !addressed && wakePrefix.MatchString(pending) {
 						pending = ""
 					}
-					if privateText(pending) {
+					if v.blocked("", pending) {
+						prior = ""
 						pending = "private"
 					}
 				}
@@ -447,7 +514,7 @@ func (v *conversation) loop() string {
 					set("Listening", "")
 					continue
 				}
-				if e.text == privacyReply {
+				if e.text == privacyReply || e.text == modelErrorReply {
 					prior = ""
 				} else if q := modelQuestion(current); q != "" && v.answer != nil {
 					prior = briefContext(q + " / " + e.text)
