@@ -86,13 +86,13 @@ func continuousSpeech(ctx context.Context, onPhrase func(string)) error {
 	return readPhrases(ctx, continuousScript, onPhrase)
 }
 
-func readPhrases(ctx context.Context, script string, onPhrase func(string)) error {
+func desktopWorker(ctx context.Context, script string) (*exec.Cmd, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	dir, err := speechSystemDir()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	path := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
 	cmd := exec.CommandContext(ctx, path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -100,6 +100,14 @@ func readPhrases(ctx context.Context, script string, onPhrase func(string)) erro
 	cmd.Dir = filepath.Dir(path)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.WaitDelay = time.Second
+	return cmd, nil
+}
+
+func readPhrases(ctx context.Context, script string, onPhrase func(string)) error {
+	cmd, err := desktopWorker(ctx, script)
+	if err != nil {
+		return err
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return errors.New("could not start the speech pipe")
@@ -237,6 +245,9 @@ func voiceAction(ctx context.Context, a Action, expected voiceFocus) error {
 		return err
 	}
 	if a.Kind == "media" {
+		if a.Key == "pause" || a.Key == "play" {
+			return runMedia(ctx, a.Key, mediaScript)
+		}
 		key := map[string]uint32{"quieter": 0xae, "louder": 0xaf, "toggle": 0xb3, "next": 0xb0, "back": 0xb1}[a.Key]
 		if key == 0 || escapeDown() {
 			return interrupted
