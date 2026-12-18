@@ -54,6 +54,7 @@ type winTarget struct {
 	Window
 	handle, thread uintptr
 	pid            uint32
+	processBorn    uint64
 	area           winRect
 }
 
@@ -74,7 +75,16 @@ func (t winTarget) point(x, y int) winPoint {
 	return winPoint{t.area.left + int32((x*(t.Width-1)+500)/1000), t.area.top + int32((y*(t.Height-1)+500)/1000)}
 }
 
-func inspectWindow(hwnd uintptr) (winTarget, error) {
+func processBirth(proc syscall.Handle) uint64 {
+	var born, exited, kernel, user syscall.Filetime
+	if syscall.GetProcessTimes(proc, &born, &exited, &kernel, &user) != nil || exited != (syscall.Filetime{}) {
+		return 0
+	}
+	return uint64(born.HighDateTime)<<32 | uint64(born.LowDateTime)
+}
+
+// Voice needs identity and geometry only. A title can contain document text.
+func inspectWindowFrame(hwnd uintptr) (winTarget, error) {
 	t := winTarget{handle: hwnd}
 	visible, _, _ := winUI.NewProc("IsWindowVisible").Call(hwnd)
 	iconic, _, _ := winUI.NewProc("IsIconic").Call(hwnd)
@@ -87,17 +97,34 @@ func inspectWindow(hwnd uintptr) (winTarget, error) {
 		return t, staleWindow
 	}
 	defer syscall.CloseHandle(proc)
-	var born, exited, kernel, user syscall.Filetime
-	if syscall.GetProcessTimes(proc, &born, &exited, &kernel, &user) != nil || exited != (syscall.Filetime{}) {
+	t.processBorn = processBirth(proc)
+	if t.processBorn == 0 {
 		return t, staleWindow
 	}
-	var exe, title [1024]uint16
+	var exe [1024]uint16
 	size := uint32(len(exe))
 	ok, _, _ := winCore.NewProc("QueryFullProcessImageNameW").Call(uintptr(proc), 0, uintptr(unsafe.Pointer(&exe[0])), uintptr(unsafe.Pointer(&size)))
 	if ok == 0 {
 		return t, staleWindow
 	}
 	t.App = filepath.Base(syscall.UTF16ToString(exe[:size]))
+	if r, _, _ := getBounds.Call(hwnd, uintptr(unsafe.Pointer(&t.area))); r == 0 {
+		return t, staleWindow
+	}
+	t.Width, t.Height = int(t.area.right-t.area.left), int(t.area.bottom-t.area.top)
+	if t.Width <= 1 || t.Height <= 1 {
+		return t, staleWindow
+	}
+	t.ID = fmt.Sprintf("%x-%x-%x-%x-%dx%d", hwnd, t.pid, t.thread, t.processBorn, t.Width, t.Height)
+	return t, nil
+}
+
+func inspectWindow(hwnd uintptr) (winTarget, error) {
+	t, err := inspectWindowFrame(hwnd)
+	if err != nil {
+		return t, err
+	}
+	var title [1024]uint16
 	n, _, _ := winUI.NewProc("GetWindowTextW").Call(hwnd, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
 	if n == 0 {
 		return t, staleWindow
@@ -109,14 +136,6 @@ func inspectWindow(hwnd uintptr) (winTarget, error) {
 			return t, staleWindow
 		}
 	}
-	if r, _, _ := getBounds.Call(hwnd, uintptr(unsafe.Pointer(&t.area))); r == 0 {
-		return t, staleWindow
-	}
-	t.Width, t.Height = int(t.area.right-t.area.left), int(t.area.bottom-t.area.top)
-	if t.Width <= 1 || t.Height <= 1 {
-		return t, staleWindow
-	}
-	t.ID = fmt.Sprintf("%x-%x-%x-%x%08x-%dx%d", hwnd, t.pid, t.thread, born.HighDateTime, born.LowDateTime, t.Width, t.Height)
 	return t, nil
 }
 func lookupWindow(id string) (winTarget, error) {

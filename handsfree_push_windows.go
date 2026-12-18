@@ -134,9 +134,10 @@ func watchPush(ctx context.Context, vk uint32, start, release func()) error {
 func watchPushToTalk(ctx context.Context, s *service) {
 	var release chan struct{}
 	begin := func() {
+		epoch := s.stopEpoch.Load()
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
-		if s.detached.Load() || time.Now().Unix()-s.last.Load() >= 8 || s.hands.running() || s.assistant.status().Active {
+		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.detached.Load() || time.Now().Unix()-s.last.Load() >= 8 || s.hands.running() || s.assistant.status().Active {
 			return
 		}
 		a := &s.audio
@@ -154,7 +155,9 @@ func watchPushToTalk(ctx context.Context, s *service) {
 		a.listening = true
 		a.problem, a.transcript = "", ""
 		release = make(chan struct{})
+		finish := a.workers.begin()
 		go func(gen int, latch <-chan struct{}) {
+			defer finish()
 			defer cancel()
 			text, err := holdSpeech(child, latch)
 			a.mu.Lock()

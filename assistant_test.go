@@ -179,24 +179,17 @@ func TestOnlyAddressedSpeechReachesModel(t *testing.T) {
 }
 
 func TestVoiceTargetAtSpeechStart(t *testing.T) {
-	initial := voiceFocus{10, 20, 30, 40}
-	for _, next := range []voiceFocus{{11, 20, 30, 40}, {10, 21, 30, 40}, {10, 20, 31, 40}, {10, 20, 30, 41}, {}} {
+	initial := voiceFocus{10, 20, 30, 40, 50}
+	for _, next := range []voiceFocus{{11, 20, 30, 40, 50}, {10, 21, 30, 40, 50}, {10, 20, 31, 40, 50}, {10, 20, 30, 41, 50}, {10, 20, 30, 40, 51}, {10, 20, 30, 40, 0}, {}} {
 		if initial.matches(next) || (voiceFocus{}).matches(voiceFocus{}) {
 			t.Fatal("accepted changed or missing focus")
 		}
 	}
 	got := make(chan voiceFocus, 1)
-	calls := 0
 	v := conversation{ctx: t.Context(), events: make(chan voiceEvent, 8), settle: time.Millisecond,
 		publish: func(string, string) {}, say: func(context.Context, string) error { return nil },
-		focus: func() voiceFocus {
-			calls++
-			if calls == 1 {
-				return initial
-			}
-			return voiceFocus{}
-		},
-		act: func(_ context.Context, _ Action, f voiceFocus) error { got <- f; return nil },
+		focus: func() voiceFocus { return initial },
+		act:   func(_ context.Context, _ Action, f voiceFocus) error { got <- f; return nil },
 	}
 	done := make(chan string, 1)
 	go func() { done <- v.loop() }()
@@ -243,4 +236,61 @@ func TestPauseKeepsContextAndForgetClearsIt(t *testing.T) {
 	}
 	emit("stop listening")
 	awaitVoice(t, done)
+}
+
+func TestVoiceInputRequiresContinuousTarget(t *testing.T) {
+	editor := voiceFocus{10, 20, 30, 40, 50}
+	field := editor
+	field.control++
+	other := voiceFocus{11, 21, 31, 41, 51}
+	const typeText = "OpenDive type hello"
+	type sample struct {
+		kind, text string
+		target     voiceFocus
+	}
+	for _, tc := range []struct {
+		name     string
+		events   []sample
+		dispatch voiceFocus
+		want     string
+	}{
+		{"missing start", []sample{{"partial", "type", editor}, {"final", typeText, editor}}, editor, ""},
+		{"rejected start", []sample{{"start", "", editor}, {"empty", "", editor}, {"final", typeText, editor}}, editor, ""},
+		{"lost editor", []sample{{"start", "", editor}, {"final", typeText, other}}, other, ""},
+		{"switched back", []sample{{"start", "", editor}, {"partial", "type", field}, {"final", typeText, editor}}, editor, ""},
+		{"changed during pause", []sample{{"start", "", editor}, {"final", "scroll down", editor}}, other, ""},
+		{"correction in other field", []sample{{"start", "", editor}, {"final", "OpenDive type hi", editor}, {"start", "", field}, {"final", typeText, field}}, field, ""},
+		{"launch", []sample{{"start", "", editor}, {"final", "open calculator", other}}, other, "open"},
+		{"volume", []sample{{"final", "volume up", voiceFocus{}}}, voiceFocus{}, "media"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var front voiceFocus
+			calls := make(chan string, 1)
+			replies := make(chan string, 1)
+			v := conversation{ctx: ctx, events: make(chan voiceEvent, 8), settle: time.Millisecond,
+				focus:   func() voiceFocus { return front },
+				publish: func(string, string) {},
+				say:     func(_ context.Context, text string) error { replies <- text; return nil },
+				act:     func(_ context.Context, a Action, _ voiceFocus) error { calls <- a.Kind; return nil },
+			}
+			// Queue everything before starting the consumer. Sampling only on
+			// dequeue would silently redirect every action to tc.dispatch.
+			for _, e := range tc.events {
+				front = e.target
+				v.send(voiceEvent{kind: e.kind, text: e.text})
+			}
+			front = tc.dispatch
+			done := make(chan string, 1)
+			go func() { done <- v.loop() }()
+			reply := awaitVoice(t, replies)
+			cancel()
+			awaitVoice(t, done)
+			close(calls)
+			if kind := <-calls; kind != tc.want || (kind == "" && !strings.Contains(reply, "focus")) {
+				t.Fatalf("action %q, reply %q", kind, reply)
+			}
+		})
+	}
 }

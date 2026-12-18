@@ -40,19 +40,21 @@ type voicePlayer struct {
 	output io.ReadCloser
 }
 
-func newPlayback(parent context.Context) func(context.Context, string) error {
+func newPlayback(parent context.Context) (func(context.Context, string) error, <-chan struct{}) {
+	done := make(chan struct{})
 	p := &voicePlayer{parent: parent, script: playbackScript}
 	context.AfterFunc(parent, func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.close()
+		close(done)
 	})
 	go func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		_ = p.start()
 	}()
-	return p.play
+	return p.play, done
 }
 func (p *voicePlayer) start() error {
 	if p.cmd != nil {

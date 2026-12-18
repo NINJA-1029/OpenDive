@@ -21,7 +21,40 @@ import (
 //go:embed web/*
 var files embed.FS
 
+// Dictation, push-to-talk and wake-word workers may briefly overlap while
+// changing modes. Their last exit releases callers waiting for a full stop.
+type audioWorkers struct {
+	mu    sync.Mutex
+	count int
+	done  chan struct{}
+}
+
+func (w *audioWorkers) begin() func() {
+	w.mu.Lock()
+	if w.count == 0 {
+		w.done = make(chan struct{})
+	}
+	w.count++
+	w.mu.Unlock()
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.count--
+		if w.count == 0 {
+			close(w.done)
+			w.done = nil
+		}
+	}
+}
+
+func (w *audioWorkers) pending() <-chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.done
+}
+
 type audioState struct {
+	workers             audioWorkers
 	mu                  sync.Mutex
 	cancel              context.CancelFunc
 	generation          int
@@ -63,7 +96,9 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 	if dictate {
 		a.transcript = ""
 	}
+	finish := a.workers.begin()
 	go func(version int) {
+		defer finish()
 		defer cancel()
 		var value string
 		var err error
@@ -89,6 +124,8 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 
 type service struct {
 	startMu     sync.Mutex
+	stopEpoch   atomic.Uint64
+	detachTimer *time.Timer
 	assistant   companion
 	island      islandHost
 	raw         effects
@@ -106,8 +143,18 @@ type service struct {
 	detached    atomic.Bool
 }
 
-func (s *service) stop(key bool) {
-	active := s.assistant.stop() || s.stream.Status().Active
+func (s *service) stop(key bool) <-chan struct{} {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	return s.stopLocked(key)
+}
+
+// An acknowledged stop is a barrier for microphone and playback workers.
+// Reject starts already queued while this stop was in progress.
+func (s *service) stopLocked(key bool) <-chan struct{} {
+	defer s.stopEpoch.Add(1)
+	done := s.assistant.stop()
+	active := done != nil || s.stream.Status().Active
 	s.endStream()
 	active = s.hands.stop() || active
 	active = s.dismiss(false) || active
@@ -116,7 +163,27 @@ func (s *service) stop(key bool) {
 		s.audio.stopped = true
 		s.audio.mu.Unlock()
 	}
+	return done
 }
+
+func waitForVoiceStop(ctx context.Context, workers ...<-chan struct{}) error {
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for _, done := range workers {
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout.C:
+			return errors.New("microphone shutdown is still pending")
+		}
+	}
+	return nil
+}
+
 func (s *service) status() any {
 	a := &s.audio
 	a.mu.Lock()
@@ -142,12 +209,22 @@ func (s *service) status() any {
 }
 
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
-	// Serialize conflicting mode starts. Stop and status never wait for this lock.
+	// Take a consistent snapshot across starts, shutdown and controller renewals.
 	switch op {
-	case "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
+	case "status", "detach", "quit":
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
-		if s.detached.Load() || s.ctx.Err() != nil {
+	case "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
+		epoch := s.stopEpoch.Load()
+		s.startMu.Lock()
+		if op == "assistant" && !r.Enabled {
+			done := s.assistant.stop()
+			s.stopEpoch.Add(1)
+			s.startMu.Unlock()
+			return struct{}{}, waitForVoiceStop(ctx, done)
+		}
+		defer s.startMu.Unlock()
+		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.detached.Load() || s.ctx.Err() != nil || s.expired(time.Now()) {
 			return nil, errors.New("reopen the console first")
 		}
 	}
@@ -159,10 +236,6 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	}
 	switch op {
 	case "assistant":
-		if !r.Enabled {
-			s.assistant.stop()
-			break
-		}
 		_ = s.island.bind(r.Text)
 		return struct{}{}, s.startAssistant(r)
 	case "island":
@@ -171,17 +244,37 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		}
 		return struct{}{}, s.island.minimize(r.Text)
 	case "status":
-		s.last.Store(time.Now().Unix())
+		if ctx.Err() != nil || s.ctx != nil && s.ctx.Err() != nil {
+			return nil, errors.New("reopen the console first")
+		}
+		if s.detachTimer != nil {
+			s.detachTimer.Stop()
+			s.detachTimer = nil
+		}
+		now := time.Now()
+		// After system sleep a status request can beat the watchdog tick.
+		// Reattach the controller, but never revive an expired capture.
+		if s.expired(now) {
+			s.stopLocked(false)
+		}
+		s.last.Store(now.Unix())
 		s.detached.Store(false)
 		return s.status(), nil
 	case "detach":
 		s.detached.Store(true)
-		s.stop(false)
-		time.AfterFunc(4*time.Second, func() {
-			if s.detached.Load() {
+		s.stopLocked(false)
+		if s.detachTimer != nil {
+			s.detachTimer.Stop()
+		}
+		var timer *time.Timer
+		timer = time.AfterFunc(4*time.Second, func() {
+			s.startMu.Lock()
+			defer s.startMu.Unlock()
+			if timer == s.detachTimer && s.detached.Load() {
 				s.quit()
 			}
 		})
+		s.detachTimer = timer
 	case "stream":
 		s.endStream()
 		return struct{}{}, s.stream.startSelected(s.ctx, s.raw, r.ID, r.Text, r.FPS)
@@ -220,10 +313,11 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		out, _, err := s.taskStep(ctx, op, r, "")
 		return out, err
 	case "stop":
-		s.stop(false)
+		return struct{}{}, waitForVoiceStop(ctx, s.stop(false), s.audio.workers.pending())
 	case "quit":
-		s.stop(false)
-		time.AfterFunc(150*time.Millisecond, s.quit)
+		s.detached.Store(true)
+		s.stopLocked(false)
+		s.quit()
 	default:
 		return nil, errors.New("unknown operation")
 	}
@@ -297,6 +391,21 @@ func (s *service) expired(now time.Time) bool {
 	return now.Unix()-s.last.Load() >= 90
 }
 
+func (s *service) expireController(now time.Time) bool {
+	if !s.expired(now) {
+		return false
+	}
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if !s.expired(now) {
+		return false
+	}
+	s.detached.Store(true)
+	s.stopLocked(false)
+	s.quit()
+	return true
+}
+
 func (s *service) monitor() {
 	tick := time.NewTicker(35 * time.Millisecond)
 	defer tick.Stop()
@@ -317,9 +426,7 @@ func (s *service) monitor() {
 				s.disconnect()
 				s.watch.stop()
 			}
-			if s.expired(now) {
-				s.stop(false)
-				s.quit()
+			if s.expireController(now) {
 				return
 			}
 		}
@@ -347,6 +454,7 @@ func main() {
 	s.app.fx = s.raw
 	s.app.fx.capture = func(ctx context.Context, id string) ([]byte, error) { return s.stream.Snapshot(ctx, s.raw, id) }
 	s.last.Store(time.Now().Unix())
+	s.detached.Store(true) // Wait for the console's first authenticated status request.
 	server := http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 20 * time.Second, WriteTimeout: 100 * time.Second, MaxHeaderBytes: 16384}
 	go func() { defer cancel(); _ = server.Serve(sock) }()
 	if err := openUI("http://" + s.host + "/#" + s.token); err != nil {
@@ -357,9 +465,10 @@ func main() {
 	go s.monitor()
 	go watchPushToTalk(ctx, s)
 	go watchTalk(ctx, func() {
+		epoch := s.stopEpoch.Load()
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
-		if s.hands.running() || s.assistant.status().Active {
+		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.hands.running() || s.assistant.status().Active {
 			return
 		}
 		if !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
@@ -367,8 +476,9 @@ func main() {
 		}
 	})
 	<-ctx.Done()
-	s.stop(false)
+	done := s.stop(false)
 	drain, finish := context.WithTimeout(context.Background(), 2*time.Second)
 	defer finish()
 	_ = server.Shutdown(drain)
+	_ = waitForVoiceStop(drain, done, s.audio.workers.pending())
 }

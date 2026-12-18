@@ -24,6 +24,25 @@ func TestVoiceEventBridge(t *testing.T) {
 		t.Fatal(events, err)
 	}
 }
+func TestIslandDestination(t *testing.T) {
+	for vendor, want := range map[string]string{
+		"offline":                              "Commands only",
+		"":                                     "Commands only",
+		"local":                                "OpenDive → Local server",
+		"openai":                               "OpenDive → OpenAI",
+		"responses":                            "OpenDive → OpenAI",
+		"codex":                                "OpenDive → Codex CLI",
+		"anthropic":                            "OpenDive → Anthropic",
+		"gemini":                               "OpenDive → Gemini",
+		"openrouter":                           "OpenDive → OpenRouter",
+		"https://example.invalid/?key=private": "Check settings",
+	} {
+		if got := islandDestination(vendor); got != want {
+			t.Errorf("islandDestination(%q) = %q, want %q", vendor, got, want)
+		}
+	}
+}
+
 func TestIslandSurface(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -34,7 +53,7 @@ func TestIslandSurface(t *testing.T) {
 	}
 	defer winUI.NewProc("DestroyWindow").Call(h)
 	for _, phase := range []string{"Starting", "Listening", "Hearing", "Thinking", "Speaking"} {
-		for _, vendor := range []string{"offline", "responses", "local"} {
+		for _, vendor := range []string{"offline", "responses", "local", "openrouter"} {
 			if err := paintIsland(h, winPoint{10, 10}, winPoint{246, 46}, phase, vendor, time.Now()); err != nil {
 				t.Fatal(phase, vendor, err)
 			}

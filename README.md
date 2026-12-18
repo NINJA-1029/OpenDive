@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml/badge.svg)](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml)
 
-OpenDive 0.3.1 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
+OpenDive 0.3.2 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
 ## Get started
 
@@ -12,7 +12,7 @@ OpenDive 0.3.1 preview is a portable desktop assistant for Windows 10 and 11 on 
 4. In a disposable document, click inside the editing area. Return to OpenDive, refresh **Target**, pick the Notepad window, and try **Type Hello, world!**. Check the text before approving. Windows may ask you to switch to the target within seven seconds.
 5. Press **Esc** or click **Stop** to cancel. Stopping cannot undo input already sent. Use the window close button to exit.
 
-The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. Closing the page signals shutdown after a short reload grace period. If the browser crashes, shutdown follows about 90 seconds after the last successful status check, even if the island is visible. A suspended browser may trigger this safeguard.
+The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. Closing the page signals shutdown after a short reload grace period. If the browser crashes, shutdown follows about 90 seconds after the last successful status check, even if the island is visible. A minimized console can keep running as long as it checks in. If a status check fails, the console shows that microphone and sharing status are unknown. After three consecutive failures it requests a stop and retries until the service confirms capture has ended. The island stop button and Esc work independently of the page. A fully suspended browser may trigger the 90-second safeguard.
 
 ## Continuous assistant
 
@@ -32,13 +32,13 @@ Choose **Start listening** once. The console minimizes into a translucent, alway
 
 A short pause groups local command fragments. Keep the cue and your question in one utterance. A new phrase replaces a pending cued request. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Say “OpenDive” and ask a follow-up within 45 seconds to use recent conversational context. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.
 
-**Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Typing, navigation and scrolling check the foreground window and focused control from speech onset. Keep focus steady until the command completes. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
+**Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Typing, navigation and scrolling check the foreground window and focused control from speech onset. A missing speech-start event or a detected change of window, process or edit field cancels targeted input. Keep focus steady until the command completes. App launches and media commands work independently of the focused app. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
 
 ### Spoken questions and privacy
 
-- For conversation, open **Settings** and select a local OpenAI-compatible model that can return JSON, or configure a provider and enable **Use this provider for spoken questions**. API keys and these preferences last for this session. A local endpoint may itself forward requests depending on its configuration.
-- Speech recognition and synthesis use Windows desktop speech. The assistant sends no microphone audio to a model. With a model enabled for voice, questions beginning with “OpenDive” and recent addressed context can go to that provider as text. The cue does not identify the speaker. Nearby speech may be picked up in the same utterance. Fees may apply.
-- A local filter skips common credential, financial and personal data patterns. It can miss sensitive details or block harmless requests. Avoid confidential conversations while listening. End the session before handling private information.
+- For conversation, open **Settings** and configure a provider, including a local OpenAI-compatible model if preferred. For any provider, enable **Use this provider for spoken questions**. API keys and these preferences last for this session. Editing the model ID or local endpoint clears voice consent. A local server may forward requests. Choose a model that can return JSON.
+- Speech recognition and synthesis use Windows desktop speech. The assistant sends no microphone audio to a model. With a model enabled for voice, questions beginning with “OpenDive” and recent addressed context can go to that provider as text. Check the destination on the island before speaking. Say “forget that” to clear recent context. The cue does not identify the speaker. Nearby speech may be picked up in the same utterance. Fees may apply.
+- A local filter checks new speech and recent context for common credential, financial and personal data patterns. Blocked turns clear conversation context. OpenDive never switches providers to retry a voice question. The filter can miss sensitive details, especially across languages and speech fragments. It can also block harmless requests, including a year spoken alone. Avoid confidential conversations while listening. End the session before handling private information.
 - Windows needs a microphone, a desktop speech language pack and Windows PowerShell with System.Speech. Check desktop microphone permissions if recognition fails. A managed computer may block PowerShell or compilation of the speech callbacks.
 
 ## Console modes

@@ -230,15 +230,68 @@ func protectedEdit(hwnd uintptr) bool {
 	return ok == 0 || mask != 0
 }
 
+func checkTyping(p winPoint) error {
+	if !unmoved(p) {
+		return interrupted
+	}
+	for key := uintptr(8); key <= 0x5a; key++ {
+		if downNow(key) {
+			return interrupted
+		}
+	}
+	return nil
+}
+
+// WM_CHAR is addressed to the original editor. Sending global keyboard input
+// here could deliver a character to another app between checking and typing.
+// Wait for delivery with a timeout so a stalled editor cannot queue more text.
+func (t winTarget) typeVoice(ctx context.Context, s string, expected voiceFocus) error {
+	if t.handle != expected.window || !expected.matches(foregroundFocus()) {
+		return inactive
+	}
+	var name [128]uint16
+	winUI.NewProc("GetClassNameW").Call(expected.control, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+	class := strings.ToLower(syscall.UTF16ToString(name[:]))
+	if class != "edit" && !strings.HasPrefix(class, "richedit") {
+		return inactive
+	}
+	p, err := winCursor()
+	if err != nil {
+		return err
+	}
+	send := winUI.NewProc("SendMessageTimeoutW")
+	const abortIfHungOrExited = 0x2 | 0x20
+	for _, r := range s {
+		if protectedEdit(expected.control) {
+			return errors.New("cannot type into a protected control")
+		}
+		if err := t.check(ctx, true, false); err != nil {
+			return err
+		}
+		if err := checkTyping(p); err != nil {
+			return err
+		}
+		if !expected.matches(foregroundFocus()) {
+			return inactive
+		}
+		for _, unit := range utf16.Encode([]rune{r}) {
+			ok, _, _ := send.Call(expected.control, 0x102, uintptr(unit), 1, abortIfHungOrExited, 120, 0)
+			if ok == 0 {
+				return interrupted
+			}
+		}
+		if err := pauseWin(ctx, pacing(speed(ctx), 10, 14, 35)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (t winTarget) typeText(ctx context.Context, s string, drive bool) error {
 	focus, e := t.keyboardWindow()
 	if e != nil {
 		return e
 	}
-	return t.typeInto(ctx, s, drive, focus)
-}
-
-func (t winTarget) typeInto(ctx context.Context, s string, drive bool, focus uintptr) error {
 	if protectedEdit(focus) {
 		return errors.New("cannot type into a protected control")
 	}
@@ -255,13 +308,8 @@ func (t winTarget) typeInto(ctx context.Context, s string, drive bool, focus uin
 			return inactive
 		}
 		if drive {
-			if !unmoved(p) {
-				return interrupted
-			}
-			for key := uintptr(8); key <= 0x5a; key++ {
-				if downNow(key) {
-					return interrupted
-				}
+			if err := checkTyping(p); err != nil {
+				return err
 			}
 			if e := driveRune(r); e != nil {
 				return e
@@ -361,6 +409,14 @@ func (t winTarget) post(h, msg, w, l uintptr) error {
 	}
 	return nil
 }
+func (t winTarget) postKey(h, v uintptr) error {
+	sc, _, _ := winUI.NewProc("MapVirtualKeyW").Call(v, 0)
+	param := 1 | (sc << 16)
+	if e := t.post(h, 0x100, v, param); e != nil {
+		return e
+	}
+	return t.post(h, 0x101, v, param|0xc0000000)
+}
 func (t winTarget) background(ctx context.Context, a Action) error {
 	if e := t.check(ctx, false, false); e != nil {
 		return e
@@ -377,13 +433,7 @@ func (t winTarget) background(ctx context.Context, a Action) error {
 		if e != nil {
 			return e
 		}
-		v := uintptr(keys[0])
-		sc, _, _ := winUI.NewProc("MapVirtualKeyW").Call(v, 0)
-		param := 1 | (sc << 16)
-		if e := t.post(h, 0x100, v, param); e != nil {
-			return e
-		}
-		return t.post(h, 0x101, v, param|0xc0000000)
+		return t.postKey(h, uintptr(keys[0]))
 	case "move", "click", "double", "right", "scroll":
 	default:
 		return unknownAction

@@ -191,18 +191,43 @@ func conversationSpeech(ctx context.Context, event func(string, string)) error {
 	})
 }
 
+func (i *islandHost) voiceFocus() voiceFocus {
+	f := foregroundFocus()
+	if f.window == i.host.Load() {
+		return voiceFocus{}
+	}
+	return f
+}
+
 func foregroundFocus() voiceFocus {
 	h, _, _ := getFront.Call()
 	if h == 0 {
 		return voiceFocus{}
 	}
-	thread, pid := ownerOf(h)
-	t := winTarget{handle: h, thread: thread, pid: pid}
-	control, err := t.keyboardWindow()
-	if err != nil || !t.front() {
+	t := winTarget{handle: h}
+	t.thread, t.pid = ownerOf(h)
+	if t.thread == 0 || t.pid == 0 {
 		return voiceFocus{}
 	}
-	return voiceFocus{h, thread, control, pid}
+	proc, err := syscall.OpenProcess(0x1000, false, t.pid)
+	if err != nil {
+		return voiceFocus{}
+	}
+	t.processBorn = processBirth(proc)
+	syscall.CloseHandle(proc)
+	if t.processBorn == 0 {
+		return voiceFocus{}
+	}
+	// Unlike reviewed background input, voice needs an actual focused
+	// control. A remembered caret can belong to a previous editor.
+	var info guiThreadInfo
+	info.size = uint32(unsafe.Sizeof(info))
+	ok, _, _ := getFocusInfo.Call(t.thread, uintptr(unsafe.Pointer(&info)))
+	const menuOrMove = 0x1e // GUI_INMOVESIZE and all GUI_*MENUMODE flags
+	if ok == 0 || info.active != h || info.flags&menuOrMove != 0 || !t.owns(info.focus) || !t.front() {
+		return voiceFocus{}
+	}
+	return voiceFocus{window: h, thread: t.thread, control: info.focus, pid: t.pid, processBorn: t.processBorn}
 }
 
 // Operate on the foreground only. Never activate a different app or read a
@@ -224,9 +249,9 @@ func voiceAction(ctx context.Context, a Action, expected voiceFocus) error {
 	if !expected.matches(foregroundFocus()) {
 		return inactive
 	}
-	t, err := inspectWindow(expected.window)
-	if err != nil {
-		return err
+	t, err := inspectWindowFrame(expected.window)
+	if err != nil || t.pid != expected.pid || t.thread != expected.thread || t.processBorn != expected.processBorn {
+		return inactive
 	}
 	app := strings.ToLower(t.App)
 	browser := app == "msedge.exe" || app == "chrome.exe" || app == "firefox.exe" || app == "brave.exe"
@@ -237,14 +262,7 @@ func voiceAction(ctx context.Context, a Action, expected voiceFocus) error {
 		if app != "notepad.exe" {
 			return inactive
 		}
-		focus := expected.control
-		var name [128]uint16
-		winUI.NewProc("GetClassNameW").Call(focus, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
-		class := strings.ToLower(syscall.UTF16ToString(name[:]))
-		if class != "edit" && !strings.HasPrefix(class, "richedit") {
-			return inactive
-		}
-		return t.typeInto(ctx, a.Text, true, focus)
+		return t.typeVoice(ctx, a.Text, expected)
 	}
 	if a.Kind == "press" && !browser && strings.HasPrefix(a.Key, "ctrl+") {
 		return inactive
@@ -256,12 +274,17 @@ func voiceAction(ctx context.Context, a Action, expected voiceFocus) error {
 		return inactive
 	}
 	if a.Kind == "press" {
+		if a.Key == "pageup" || a.Key == "pagedown" {
+			return t.postKey(expected.control, uintptr(vkByName[a.Key]))
+		}
+		// Browser shortcuts require real modifier state. Send the whole
+		// chord in a single batch immediately after the focus check.
 		return drivePress(a.Key)
 	}
 	if a.Kind == "scroll" {
-		// Post directly to the document so the pointer stays where the user left it.
-		a.X, a.Y = 500, 500
-		return t.background(ctx, a)
+		// Let the focused control handle WM_MOUSEWHEEL or pass it to its
+		// parent. Never select a different child under the pointer.
+		return t.post(expected.control, 0x20a, uintptr(uint16(-a.Amount*120))<<16, t.point(500, 500).words())
 	}
 	return unknownAction
 }
