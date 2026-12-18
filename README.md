@@ -2,7 +2,7 @@
 
 [![Windows build](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml/badge.svg)](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml)
 
-OpenDive 0.3.2 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
+OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
 ## Get started
 
@@ -24,13 +24,16 @@ Choose **Start listening** once. The console minimizes into a translucent, alway
 | “OpenDive, type hello there” | Enter text in a focused Notepad edit control |
 | “Scroll down two”, “page up” | Navigate the active supported browser or Notepad |
 | “Next tab”, “new tab”, “zoom in”, “reset zoom” | Control the active Chrome, Edge, Brave or Firefox window |
+| “Pause music”, “resume music” | Pause or play the active Windows media session. If its state or controls are unavailable, playback stays unchanged. |
 | “Volume down”, “next track”, “toggle playback” | Send a Windows volume or media key |
 | “What time is it?”, “What day is it?” | Get a local spoken answer |
 | “Stop talking” or “hold on” | Pause speech and keep recent question context for a follow-up |
 | “Cancel”, “forget that” or “never mind” | Interrupt the turn and clear follow-up context |
 | “Stop listening” or “go to sleep” | End the voice session |
 
-A short pause groups local command fragments. Keep the cue and your question in one utterance. A new phrase replaces a pending cued request. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Say “OpenDive” and ask a follow-up within 45 seconds to use recent conversational context. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.
+“Pause” alone interrupts OpenDive. Say “pause music” or “resume music” for a media player. These requests use Windows media session controls. A player that only offers a toggle needs the explicit “toggle playback” command. OpenDive does not request track names.
+
+A short pause groups local command fragments. Keep the cue and your question in one utterance. A new phrase replaces a pending cued request. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Say “OpenDive” and ask a follow-up within 45 seconds to use recent conversational context. Pausing does not restart the timer. Say “OpenDive, actually describe the sea” to correct a question. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.
 
 **Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Typing, navigation and scrolling check the foreground window and focused control from speech onset. A missing speech-start event or a detected change of window, process or edit field cancels targeted input. Keep focus steady until the command completes. App launches and media commands work independently of the focused app. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
 
@@ -102,3 +105,35 @@ Get-FileHash .\dist\OpenDive.exe -Algorithm SHA256
 The package is written to `dist/OpenDive-Windows-x64.zip` with the executable, this guide, the Go runtime license and SHA-256 hashes. The script can cross-compile from Linux. Running `go run .` on a non-Windows host prints a local development URL for testing the interface and preview logic. Desktop operations require Windows.
 
 See [the implementation plan](PLAN.md). To check overlap with an external source ZIP, run `python tools/similarity.py path/to/archive.zip`. The script case-folds source text, splits it into words and punctuation, and counts each project token covered by any matching sequence of at least 12 tokens once. The comparison includes comments, ignores whitespace, and keeps file boundaries. Use `--width 8` for a shorter matching threshold. It reports both app-only and all-source coverage. It measures literal overlap, not semantic similarity.
+
+
+## Windows audio verification
+
+Use synthetic prompts in a private room. Record the OpenDive version and commit, Windows build, speech language, input and output models, driver versions, volume, noise conditions and trial number. Keep names, device IDs, recordings and transcripts out of published reports.
+
+### Interruption and timing
+
+From a Windows source checkout with Go installed, run the opt-in test below. It opens the default microphone and speakers and uses fixed local replies. Desktop actions and external model calls are disabled. Normal builds and CI never start this test.
+
+```powershell
+go test -count=1 -tags audiohardware -run '^TestAudioHardware$' -v
+```
+
+1. Wait for the ready signal and say “OpenDive, describe the sky.”
+2. After at least two seconds of audible playback, interrupt with “OpenDive, actually describe the sea.” Stay silent until the test finishes. Expect the sky reply to stop and only one sea reply to play.
+3. Repeat with a headset and with the laptop microphone and speakers. Run each combination in quiet conditions, with steady background noise and with a soft voice. Include a silent listening interval to check for self-triggering.
+4. Record software timings separately from audible latency. For audible measurements, use a synchronized local two-channel trace with your voice and speaker or headset output on separate channels. Measure from the first sound of the correction to the last sound of the interrupted reply, then from the last sound of the correction to the first sound of the new reply. Report milliseconds for each trial. Mark missing or overlapping boundaries as inconclusive. Discard the trace after measuring.
+
+### Recovery in the packaged app
+
+Use offline mode and the local “What time is it?” command. Test each condition separately.
+
+| Condition | Expected result |
+| --- | --- |
+| Deny desktop microphone access, then start listening | A clear failure appears. Restore permission and start again. |
+| Unplug the active input or output during a reply | Confirm playback and capture status. Stop, reconnect and restart if Windows does not switch cleanly. |
+| Sleep during a reply, then resume after 90 seconds | The expired session ends. Reopen if necessary. No queued command should run. |
+| Restart after a failed recognition session | A fresh question works without an old reply, stale action or duplicate speaker. |
+| Stop from the island while speaking | Playback ends and Windows releases microphone access. |
+
+For each failure, record the case, setup, ordered steps, expected and actual result, frequency and whether restarting restored operation. Report these under [issue #8](https://github.com/NINJA-1029/OpenDive/issues/8). Leave untested combinations marked pending.
