@@ -1,0 +1,3 @@
+# CI browser check, CPython 3.15 on x86-64 Linux.
+playwright==1.66.0 --hash=sha256:1c761e39d5b665e38d99abf939781ea41d4d23a18c161683816c353d9726a143
+greenlet==3.5.6 --hash=sha256:ccadce0130fd813ec86ebfe969a6c58b42acc1d0fe55a47525375b740e07b605
