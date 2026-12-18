@@ -198,7 +198,9 @@ func (s *service) handsFree(enable bool) {
 	h.cancel = cancel
 	gen := h.gen
 	h.mu.Unlock()
+	finish := s.audio.workers.begin()
 	go func() {
+		defer finish()
 		defer cancel()
 		err := continuousSpeech(ctx, func(phrase string) {
 			text, ok := wakeCommand(phrase)

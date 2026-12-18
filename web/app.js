@@ -85,7 +85,7 @@ function voiceUI(state={}) {
   $('greeting').textContent = active ? state.phase+'…' : 'How can I help?';
   $('voiceAnswer').hidden = !state.reply;
   $('voiceAnswer').textContent = state.reply || '';
-  const vendor = state.vendor || (allowCloud || provider.vendor==='local' ? provider.vendor : 'offline');
+  const vendor = state.vendor || (allowCloud ? provider.vendor : 'offline');
   const questions = vendor!=='offline';
   const cue = 'Say “OpenDive” for '+names[vendor]+' questions.';
   $('voiceHintMain').textContent = active ?
@@ -106,32 +106,30 @@ async function minimizeVoice() {
       document.title='OpenDive '+tag;
       await new Promise(resolve=>setTimeout(resolve,120));
     }
-    if (voiceActive) await api('island',{text:tag},4000);
+    if (voiceActive && !offline) await api('island',{text:tag},4000);
   }
-  catch { if(voiceActive) status('Voice active · Minimize the window to work in another app'); }
+  catch { if(voiceActive && !offline) status('Voice active · Minimize the window to work in another app'); }
   finally {document.title='OpenDive';}
 }
 $('float').onclick=minimizeVoice;
 $('assistant').onclick=async()=>{
   if (voiceChanging || pending || busy || offline) return;
-  const enabled=!voiceActive;
+  if (voiceActive) return stop();
   voiceChanging=true;
   const version=++generation;
   updateControls();
   try {
-    if(enabled) {
-      document.title='OpenDive '+tag;
-      await new Promise(resolve=>setTimeout(resolve,120));
-      if(version!==generation)return;
-    }
-    const chosen = provider.vendor==='local' || allowCloud ? provider : {vendor:'offline'};
-    await api('assistant',{enabled,text:tag,provider:chosen,cloud:allowCloud},5000);
+    document.title='OpenDive '+tag;
+    await new Promise(resolve=>setTimeout(resolve,120));
     if(version!==generation)return;
-    voiceUI({active:enabled,phase:'Starting'});
-    if (enabled && autoFloat) await minimizeVoice();
+    const chosen = allowCloud ? provider : {vendor:'offline'};
+    await api('assistant',{enabled:true,text:tag,provider:chosen,cloud:allowCloud},5000);
+    if(version!==generation)return;
+    voiceUI({active:true,phase:'Starting'});
+    if (autoFloat) await minimizeVoice();
   } catch (error) {
     if (version===generation) {
-      if (!enabled || error.message.startsWith('Cannot reach')) disconnected();
+      if (error.message.startsWith('Cannot reach') || error instanceof SyntaxError) stop();
       else fault(error);
     }
   }
@@ -146,7 +144,7 @@ let pending = null;
 let busy = false;
 let listening = false;
 let generation = 0;
-let offline = false;
+let offline = true;
 const models = {
   offline:'', responses:'gpt-5.4-mini', codex:'', local:'gemma3:4b', openai:'gpt-5.4-mini',
   anthropic:'claude-sonnet-5-5', gemini:'gemini-3.6-flash', openrouter:'openai/gpt-5.4-mini'
@@ -157,6 +155,10 @@ const mode = () => $('work').elements.mode.value;
 const labelForMode = {preview:'Preview', guide:'Guide me', drive:'Review step', background:'Review step'};
 
 function status(text, state='ready') {
+  if (offline) {
+    text = stopping ? 'Stop unconfirmed · Retrying…' : 'Checking microphone status…';
+    state = 'error';
+  }
   $('status').textContent = text;
   document.body.dataset.state = state;
   document.body.classList.toggle('idle',text==='Ready' || text==='Stopped');
@@ -301,7 +303,7 @@ function configureVendor() {
   const remote = vendor !== 'offline';
   const current = vendor === provider.vendor;
   $('online').hidden = !remote;
-  $('cloudGroup').hidden = local || !remote;
+  $('cloudGroup').hidden = !remote;
   $('cloudVoice').checked = current && allowCloud;
   $('offlineHint').hidden = remote;
   $('model').required = remote && vendor!=='codex';
@@ -316,7 +318,8 @@ function configureVendor() {
   $('endpoint').value = local ? (provider.endpoint || 'http://127.0.0.1:11434/v1') : '';
 }
 $('vendor').onchange = configureVendor;
-$('endpoint').oninput = () => { $('secret').value = ''; };
+$('model').oninput = () => { $('cloudVoice').checked = false; };
+$('endpoint').oninput = () => { $('cloudVoice').checked = false; $('secret').value = ''; };
 $('settings').onclick = () => {
   $('vendor').value = provider.vendor;
   $('speak').checked = speak;
@@ -484,24 +487,13 @@ function cancelLocal(all=false) {
   listening = busy = false;
   resetCard();
   updateControls();
-  status('Stopped');
+  if (!offline) status('Stopped');
 }
-async function stop() {
-  cancelLocal();
-  status('Stopping…','busy');
-  const version = generation;
-  busy = true;
-  updateControls();
-  try {
-    await api('stop',{},5000);
-    if (generation===version) {
-      generation++;
-      studio.reset();
-      voiceUI();
-      status(offline ? 'Stopped · Reconnecting…' : 'Stopped');
-    }
-  } catch { if (generation===version) disconnected(); }
-  finally { if (generation === version) {busy = false; updateControls();} }
+function stop() {
+  if (stopping && polling) return;
+  stopping = true;
+  disconnected('Stopping…');
+  poll();
 }
 $('stop').onclick = stop;
 $('dismiss').onclick = () => { if (busy) stop(); else if(pending) dismissReview(); else { resetCard(); ready(); goal.focus(); } };
@@ -510,47 +502,67 @@ document.addEventListener('keydown', e => {
 });
 $('mic').onclick = async () => {
   $('mic').disabled = true;
+  const version = generation;
   try { await api('voice'); }
-  catch (error) { fault(error); }
+  catch (error) { if (version === generation) fault(error); }
   finally { $('mic').disabled = busy || !!pending || offline; }
 };
 
-function disconnected() {
+let failures = 0, stopping = false, polling = false, pollTimer, pollID = 0;
+function disconnected(label='Connection lost') {
   offline = true;
   cancelLocal();
   studio.reset();
   if (settings.open) settings.close();
+  page();
   document.body.classList.add('disconnected');
-  $('greeting').textContent = 'Connection lost';
+  document.body.dataset.voice = 'Unknown';
+  $('greeting').textContent = label;
   $('voiceAnswer').textContent = '';
   $('voiceAnswer').hidden = $('float').hidden = true;
   $('voiceHintMain').textContent = 'Microphone and sharing status unknown. Press Esc to stop locally.';
-  status('Disconnected · Stop unconfirmed','error');
-  api('stop',{},4000).catch(()=>{});
+  status();
 }
-let failures = 0;
 async function poll() {
+  clearTimeout(pollTimer);
+  polling = true;
+  const attempt = ++pollID;
+  const version = generation;
+  const review = pending;
   try {
-    const version = generation;
-    const review = pending;
-    // After a disconnect require a confirmed stop before renewing the session.
-    if (offline) await api('stop',{},4000);
+    if (voiceChanging && !stopping) return;
+    // A Stop acknowledgement alone does not describe capture state.
+    if (stopping) await api('stop',{},4000);
+    if (version !== generation) return;
+    const sent = Date.now();
     const data = await api('status',{},4000);
-    if (offline && version===generation) {
-      offline=false;
+    if (version !== generation) return;
+    // A suspended tab may deliver an old response before its timeout fires.
+    if (Date.now() - sent > 4000) throw new Error('Expired status');
+    const capture = [data.assistant?.active, data.listening, data.handsfree, data.stream?.active,
+      data.watch?.active, data.mcp];
+    if (capture.some(flag => typeof flag !== 'boolean') || (stopping && capture.some(Boolean)))
+      throw new Error('Unconfirmed capture state');
+    failures = 0;
+    if (offline) {
+      offline = false;
       document.body.classList.remove('disconnected');
+      const stopped = stopping;
+      stopping = false;
+      status(stopped ? 'Stopped' : 'Ready');
       voiceUI(data.assistant);
+      if (voiceActive) status('Voice active · Automatic local commands','busy');
       updateControls();
-      ready();
+      if (stopped) return;
     }
     if (review && pending===review && !busy && version===generation && data.reviewPending===false) {
       cancelLocal();
       status('Review ended. Submit again to start a new review.');
     }
-    failures = 0;
-    if (data.stopped && version === generation) cancelLocal(true);
+    if (data.stopped && !capture.some(Boolean)) return cancelLocal(true);
     studio.sync(data, version===generation);
-    if (!voiceChanging && version===generation) voiceUI(data.assistant);
+    if (version!==generation) return;
+    if (!voiceChanging) voiceUI(data.assistant);
     const active = !!data.listening;
     if (listening !== active) {
       listening = active;
@@ -561,7 +573,7 @@ async function poll() {
       updateControls();
     }
     if (data.pulse && !busy && !pending) status(data.pulse);
-    if (!busy && !pending && !settings.open && version===generation) {
+    if (!busy && !pending && !settings.open) {
       if (data.transcript) {
         page();
         resetCard();
@@ -572,15 +584,27 @@ async function poll() {
       } else if (data.voiceError) fault(new Error(data.voiceError));
     }
   } catch {
-    if (++failures >= 3 && !offline) disconnected();
+    if (version === generation) {
+      failures++;
+      if (!stopping && failures >= 3) return stop();
+      if (!offline || (failures === 1 && !stopping)) disconnected();
+    }
+  } finally {
+    // A manual stop supersedes an outstanding status request.
+    if (attempt === pollID) {
+      polling = false;
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(poll, stopping ? 4000 : voiceActive && !document.hidden ? 300 : 1000);
+    }
   }
-  setTimeout(poll, offline ? 4000 : voiceActive && !document.hidden ? 300 : 1000);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  updateControls();
-  ready();
+  disconnected('Connecting…');
   poll();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !polling) poll();
 });
 
 // Stop work when the app window closes. A reload reattaches during the grace period.

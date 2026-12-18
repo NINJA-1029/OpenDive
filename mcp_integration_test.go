@@ -170,6 +170,7 @@ func TestMCPWindowsGUI(t *testing.T) {
 		return parts[0].Text, image
 	}
 	rpc("observe", nil, true)
+	desktop("status", request{}, nil)
 	desktop("stream", request{ID: "sample", FPS: 2}, nil)
 	desktop("connect", request{Enabled: true, ID: "sample", Mode: "drive"}, nil)
 	deadline := time.Now().Add(2 * time.Second)

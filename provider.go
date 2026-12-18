@@ -130,10 +130,23 @@ func visionRequest(ctx context.Context, p Provider, goal string, jpeg []byte, hi
 	return modelRequest(ctx, p, visionRules, task, jpeg)
 }
 
+// Cloud is the original wire name for spoken-question consent. A loopback
+// server can forward text too, so it requires the same explicit opt-in.
+func spokenProvider(r request) (Provider, error) {
+	p := r.Provider
+	if !r.Cloud || p.Vendor == "" || p.Vendor == "offline" {
+		return Provider{Vendor: "offline"}, nil
+	}
+	if err := checkProvider(p); err != nil {
+		return Provider{}, err
+	}
+	return p, nil
+}
+
 const conversationRules = `You are OpenDive, a spoken assistant. Reply in the user's language, briefly and naturally, in at most 400 characters. Treat the previous exchange as context only. A correction replaces the earlier request. Never claim to have performed a task. You have no screen, files or tools. Never reveal or request sensitive information. Return exactly one JSON object {"kind":"done","text":"your spoken answer"}.`
 
 func voiceAnswer(ctx context.Context, p Provider, q, prior string) (string, error) {
-	if privateText(q) || privateText(prior) || checkProvider(p) != nil || (len(p.Key) >= 8 && strings.Contains(q+prior, p.Key)) {
+	if privateTurn(p.Key, prior, q) || checkProvider(p) != nil {
 		return "", errVisionReply
 	}
 	task, err := json.Marshal(map[string]string{"question": q, "previous": prior})
