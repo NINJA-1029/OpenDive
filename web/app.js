@@ -157,6 +157,10 @@ const mode = () => $('work').elements.mode.value;
 const labelForMode = {preview:'Preview', guide:'Guide me', drive:'Review step', background:'Review step'};
 
 function status(text, state='ready') {
+  if (offline) {
+    text = 'Disconnected · Stop unconfirmed';
+    state = 'error';
+  }
   $('status').textContent = text;
   document.body.dataset.state = state;
   document.body.classList.toggle('idle',text==='Ready' || text==='Stopped');
@@ -494,12 +498,7 @@ async function stop() {
   updateControls();
   try {
     await api('stop',{},5000);
-    if (generation===version) {
-      generation++;
-      studio.reset();
-      voiceUI();
-      status(offline ? 'Stopped · Reconnecting…' : 'Stopped');
-    }
+    if (generation===version && !offline) cancelLocal(true);
   } catch { if (generation===version) disconnected(); }
   finally { if (generation === version) {busy = false; updateControls();} }
 }
@@ -516,41 +515,58 @@ $('mic').onclick = async () => {
 };
 
 function disconnected() {
+  if (offline) return;
   offline = true;
   cancelLocal();
   studio.reset();
   if (settings.open) settings.close();
+  page();
   document.body.classList.add('disconnected');
   $('greeting').textContent = 'Connection lost';
   $('voiceAnswer').textContent = '';
   $('voiceAnswer').hidden = $('float').hidden = true;
   $('voiceHintMain').textContent = 'Microphone and sharing status unknown. Press Esc to stop locally.';
-  status('Disconnected · Stop unconfirmed','error');
   api('stop',{},4000).catch(()=>{});
 }
-let failures = 0;
+let failures = 0, pollTimer, polling = false;
 async function poll() {
+  if (polling) return;
+  clearTimeout(pollTimer);
+  polling = true;
   try {
     const version = generation;
     const review = pending;
     // After a disconnect require a confirmed stop before renewing the session.
     if (offline) await api('stop',{},4000);
     const data = await api('status',{},4000);
-    if (offline && version===generation) {
+    if (offline) {
+      // A delayed status or a stop acknowledgement alone cannot confirm silence.
+      if (version!==generation || data.assistant?.active!==false || data.listening!==false ||
+          data.handsfree!==false || data.stream?.active!==false || data.watch?.active!==false ||
+          data.mcp!==false) return;
+      failures=0;
       offline=false;
       document.body.classList.remove('disconnected');
       voiceUI(data.assistant);
       updateControls();
       ready();
+      return;
     }
     if (review && pending===review && !busy && version===generation && data.reviewPending===false) {
       cancelLocal();
       status('Review ended. Submit again to start a new review.');
     }
     failures = 0;
-    if (data.stopped && version === generation) cancelLocal(true);
+    if (data.stopped && version === generation) {
+      if (data.assistant?.active) {
+        voiceUI(data.assistant);
+        status('Stopping…','busy');
+      } else cancelLocal(true);
+      return;
+    }
     studio.sync(data, version===generation);
-    if (!voiceChanging && version===generation) voiceUI(data.assistant);
+    if (version!==generation) return;
+    if (!voiceChanging) voiceUI(data.assistant);
     const active = !!data.listening;
     if (listening !== active) {
       listening = active;
@@ -561,7 +577,7 @@ async function poll() {
       updateControls();
     }
     if (data.pulse && !busy && !pending) status(data.pulse);
-    if (!busy && !pending && !settings.open && version===generation) {
+    if (!busy && !pending && !settings.open) {
       if (data.transcript) {
         page();
         resetCard();
@@ -573,9 +589,14 @@ async function poll() {
     }
   } catch {
     if (++failures >= 3 && !offline) disconnected();
+  } finally {
+    polling = false;
+    pollTimer = setTimeout(poll, offline ? 4000 : voiceActive && !document.hidden ? 300 : 1000);
   }
-  setTimeout(poll, offline ? 4000 : voiceActive && !document.hidden ? 300 : 1000);
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) poll();
+});
 
 document.addEventListener('DOMContentLoaded', () => {
   updateControls();

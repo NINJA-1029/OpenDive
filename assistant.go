@@ -30,21 +30,24 @@ func (c *companion) status() voiceStatus {
 	defer c.mu.Unlock()
 	return c.state
 }
-func (c *companion) stop() bool {
+
+// Signal immediately, even from the island's message loop. The HTTP caller
+// can wait for the same session to release its microphone and playback worker.
+func (c *companion) stop() <-chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	active := c.current != nil
-	if active {
-		c.current.cancel()
+	if c.current == nil {
+		c.state = voiceStatus{}
+		return nil
 	}
-	c.current = nil
-	c.state = voiceStatus{}
-	return active
+	c.current.cancel()
+	c.state.Phase, c.state.Reply = "Stopping", ""
+	return c.current.done
 }
 func (c *companion) update(v *conversation, phase, reply string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.current != v {
+	if c.current != v || v.ctx.Err() != nil {
 		return
 	}
 	c.state.Phase, c.state.Reply = phase, reply
@@ -69,6 +72,7 @@ func (f voiceFocus) matches(next voiceFocus) bool {
 type conversation struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
+	done    chan struct{}
 	events  chan voiceEvent
 	focus   func() voiceFocus
 	act     func(context.Context, Action, voiceFocus) error
@@ -111,11 +115,15 @@ func (s *service) startAssistant(r request) error {
 	if c.current != nil {
 		return errors.New("voice is already running")
 	}
+	if s.detached.Load() || s.ctx.Err() != nil {
+		return errors.New("reopen the console first")
+	}
 	s.audio.halt()
 	ctx, cancel := context.WithCancel(s.ctx)
+	say, playbackDone := newPlayback(ctx)
 	v := &conversation{
-		ctx: ctx, cancel: cancel, events: make(chan voiceEvent, 32),
-		focus: foregroundFocus, act: voiceAction, say: newPlayback(ctx), settle: 350 * time.Millisecond,
+		ctx: ctx, cancel: cancel, done: make(chan struct{}), events: make(chan voiceEvent, 32),
+		focus: foregroundFocus, act: voiceAction, say: say, settle: 350 * time.Millisecond,
 	}
 	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
 	if p.Vendor != "offline" {
@@ -123,27 +131,32 @@ func (s *service) startAssistant(r request) error {
 	}
 	c.current = v
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
+	go c.run(v, conversationSpeech, playbackDone)
+	return nil
+}
+
+func (c *companion) run(v *conversation, recognize func(context.Context, func(string, string)) error, playbackDone <-chan struct{}) {
+	captureDone := make(chan struct{})
 	go func() {
-		defer cancel()
-		go func() {
-			err := conversationSpeech(ctx, func(kind, text string) { v.send(voiceEvent{kind: kind, text: text}) })
-			if ctx.Err() == nil {
-				msg := "The microphone stopped. Start again to reconnect."
-				if err != nil {
-					msg = err.Error()
-				}
-				v.send(voiceEvent{kind: "error", text: msg})
+		defer close(captureDone)
+		err := recognize(v.ctx, func(kind, text string) { v.send(voiceEvent{kind: kind, text: text}) })
+		if v.ctx.Err() == nil {
+			msg := "The microphone stopped. Start again to reconnect."
+			if err != nil {
+				msg = err.Error()
 			}
-		}()
-		problem := v.loop()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.current == v {
-			c.current = nil
-			c.state = voiceStatus{Reply: problem}
+			v.send(voiceEvent{kind: "error", text: msg})
 		}
 	}()
-	return nil
+	problem := v.loop()
+	c.stop()
+	<-captureDone
+	<-playbackDone
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.current = nil
+	c.state = voiceStatus{Reply: problem}
+	close(v.done)
 }
 
 var privateSpeech = regexp.MustCompile(`(?i)\b(pass[ -]?(word|code|phrase)|pin|otp|access code|recovery (code|phrase)|seed phrase|auth(entication)? code|two factor|routing number|ssn|one[ -]?time|verification|security code|secret|token|api[ _-]?key|bearer|ssh[ -]?key|private|sensitive|credentials?|login|sign in|bank(ing)?|account|card|cvv|payment|pay|transfer|purchase|buy|social security|aadhaar|passport|address|phone|e-?mail|clipboard|medical|health record|salary|tax|messages?|inbox|contacts?|screenshot|screen|files?|documents?|upload|share|send|delete|remove|format disk|terminal|powershell|command prompt)\b|@|https?://|[a-z0-9_-]{24,}|(\d[ .-]*){4,}|((zero|one|two|three|four|five|six|seven|eight|nine)[ ,-]+){3}(zero|one|two|three|four|five|six|seven|eight|nine)\b`)

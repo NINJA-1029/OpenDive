@@ -106,8 +106,9 @@ type service struct {
 	detached    atomic.Bool
 }
 
-func (s *service) stop(key bool) {
-	active := s.assistant.stop() || s.stream.Status().Active
+func (s *service) stop(key bool) <-chan struct{} {
+	done := s.assistant.stop()
+	active := done != nil || s.stream.Status().Active
 	s.endStream()
 	active = s.hands.stop() || active
 	active = s.dismiss(false) || active
@@ -116,7 +117,25 @@ func (s *service) stop(key bool) {
 		s.audio.stopped = true
 		s.audio.mu.Unlock()
 	}
+	return done
 }
+
+func waitForVoiceStop(ctx context.Context, done <-chan struct{}) error {
+	if done == nil {
+		return nil
+	}
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timeout.C:
+		return errors.New("microphone shutdown is still pending")
+	}
+}
+
 func (s *service) status() any {
 	a := &s.audio
 	a.mu.Lock()
@@ -160,8 +179,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	switch op {
 	case "assistant":
 		if !r.Enabled {
-			s.assistant.stop()
-			break
+			return struct{}{}, waitForVoiceStop(ctx, s.assistant.stop())
 		}
 		_ = s.island.bind(r.Text)
 		return struct{}{}, s.startAssistant(r)
@@ -220,7 +238,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		out, _, err := s.taskStep(ctx, op, r, "")
 		return out, err
 	case "stop":
-		s.stop(false)
+		return struct{}{}, waitForVoiceStop(ctx, s.stop(false))
 	case "quit":
 		s.stop(false)
 		time.AfterFunc(150*time.Millisecond, s.quit)
@@ -367,8 +385,9 @@ func main() {
 		}
 	})
 	<-ctx.Done()
-	s.stop(false)
+	done := s.stop(false)
 	drain, finish := context.WithTimeout(context.Background(), 2*time.Second)
 	defer finish()
 	_ = server.Shutdown(drain)
+	_ = waitForVoiceStop(drain, done)
 }
