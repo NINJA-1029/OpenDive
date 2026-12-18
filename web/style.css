@@ -33,10 +33,9 @@ header, footer { background: #fff; border-bottom: 1px solid var(--line); }
 .bar { max-width: 1420px; width: 94%; margin: auto; min-height: 74px; }
 .identity { font-size: 22px; font-weight: 700; letter-spacing: -.055em; gap: 10px; }
 nav { margin-left: 34px; gap: 4px; }
-nav button, #settings, #engine { color: var(--muted); }
+nav button, #settings { color: var(--muted); }
 nav [aria-current] { color: var(--accent); background: var(--wash); }
 #settings { margin-left:auto; gap: 14px; padding-right: 8px; }
-#engine { padding-right: 15px; border-right: 1px solid var(--line); font-weight: 500; }
 main { width: min(86%, 858px); margin: auto; padding: clamp(22px, 6vh, 76px) 0 94px; }
 .hero { position: relative; padding: 12px 0 30px; }
 .hero p, #log p { margin-top: 7px; }
@@ -64,28 +63,12 @@ textarea::placeholder { color: #75829b; }
   background: var(--wash); color: #3245c5; padding: 11px 15px;
 }
 #mic[aria-pressed=true], #stop:hover:not(:disabled) { color: #b3173d; background: #ffe7ee; }
-.hint { font-size: 12px; color: var(--muted); }
 .primary {
   color: #fff; background: var(--accent); padding: 12px 21px; gap: 12px;
   box-shadow: 0 3px 6px #3d4dec26; border-radius: 12px;
 }
 .primary:hover:not(:disabled) { background: #253cce; }
-#submit { margin-left: auto; }
-#examples { margin: 18px 1px 0; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
-#examples span { padding-right: 3px; font-weight: 600; }
-#examples button { font-size: 13px; font-weight: 500; padding: 6px 12px; border: 1px solid #d6deed; border-radius: 20px; }
-#examples button:hover { color: var(--accent); border-color: #adbdfc; }
-#modes { margin: clamp(22px, 4.5vh, 45px) 0 0; padding: 0; border: 0; min-width: 0; }
-legend { font-size: 16px; font-weight: 650; padding: 0; margin-bottom: 14px; }
-.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.tiles label { position: relative; padding: 18px 15px; border-radius: 15px; background: white; border: 1px solid var(--line); cursor: pointer; }
-.tiles label:hover { border-color: #aebdff; }
-.tiles label:has(:checked) { background: var(--wash); border-color: var(--accent); box-shadow: inset 0 0 0 .5px var(--accent); }
-.tiles label:has(:checked) strong { color: var(--accent); }
-.tiles label:has(:focus-visible) { outline: 3px solid #8bafff; outline-offset: 2px; }
-.tiles input { position: absolute; top: 21px; right: 12px; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
-.tiles strong { font-weight: 630; gap: 7px; }
-.tiles label span { display: block; font-size: 13px; color: var(--muted); margin-top: 10px; }
+
 footer { position: fixed; bottom: 0; width: 100%; border-top: 1px solid var(--line); border-bottom: 0; z-index: 2; }
 footer .bar { min-height: 57px; color: var(--muted); font-size: 13px; }
 .led { background: #1aac80; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 4px #e2f6ef; margin: 0 4px; flex-shrink: 0; }
@@ -121,14 +104,9 @@ dialog input:not([type=checkbox]), dialog select { display: block; width: 100%; 
 dialog input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); margin:0; }
 @media(max-width:930px) {
   main { width:92%; }
-  .tiles input { width: 1px; height: 1px; opacity:0; }
   #wave { width: 40%; }
 }
 @media(max-width:740px) {
-  .tiles { grid-template-columns:repeat(2, 1fr); gap: 9px; }
-  .tiles label { padding: 12px; }
-  .tiles label span { margin-top:5px; }
-  #wave, .hint, #engine { display:none; }
   main { padding-top:18px; }
   .hero { padding-bottom:20px; }
   nav { margin-left: auto; }
@@ -138,21 +116,15 @@ dialog input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--acc
   .target { padding: 8px 10px 8px 16px; gap: 8px; }
   textarea { font-size: 18px; padding: 14px 16px 0; min-height: 86px; }
   .actions { padding: 12px; }
-  #examples { gap: 6px; margin-top:12px; }
-  #examples button { font-size:12px; padding: 6px 9px; }
-  #modes { margin-top:20px; }
   #review, dialog { padding: 16px; }
 }
 @media(max-width:520px) {
   nav button, #settings { font-size: 13px; padding: 8px; }
-  nav button svg, .target label svg, #examples span, kbd { display:none; }
+  .target label svg, kbd { display:none; }
   .bar, nav { gap: 2px; }
   .identity img { width: 27px; height: 27px; }
   .hero p { font-size:14px; }
-  .tiles strong { font-size: 14px; }
-  .tiles label { padding: 12px 9px; }
-  .tiles label span, footer .bar { font-size: 12px; }
-  #mic, #submit { padding: 11px; }
+  footer .bar { font-size: 12px; }
   #status { margin-left: 6px; }
 }
 
@@ -161,8 +133,5 @@ dialog input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--acc
   main { padding-top: 20px; padding-bottom: 76px; }
   .hero { padding-bottom: 20px; }
   #wave { height: 94px; }
-  #modes { margin-top: 24px; }
   .actions { padding-top: 6px; padding-bottom: 14px; }
-  .tiles label { padding-top: 15px; padding-bottom: 15px; }
-  .tiles input { top: 18px; }
 }

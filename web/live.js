@@ -22,7 +22,11 @@ const studio = (() => {
   function windows(list) {
     const selected = active() ? stream.id : source.value || target.value;
     source.replaceChildren(new Option('Choose a window',''));
-    for (const win of list) source.add(new Option(named(win),win.id));
+    for (const win of list) {
+      const option = new Option(named(win),win.id);
+      option.dataset.title = win.title;
+      source.add(option);
+    }
     source.value = selected;
     if (source.selectedIndex < 0) source.selectedIndex = 0;
     controls();
@@ -81,7 +85,6 @@ const studio = (() => {
     $('clientMode').disabled = locked || connected;
     $('autosubmit').disabled = locked;
     $('mic').disabled = locked || handsfree;
-    $('micHint').textContent = handsfree ? 'Hands-free enabled' : listening ? 'Listening…' : 'Ctrl + Alt + Space';
     $('submit').disabled = locked || (listening && !handsfree);
     $('voiceHint').textContent = handsfree ? 'Listening for “OpenDive” on this PC. Say “OpenDive stop” to interrupt.' :
       'Say “OpenDive” followed by a command. Speech recognition runs on this PC.';
@@ -180,9 +183,10 @@ const studio = (() => {
     });
     const id = source.value, fps = Number($('fps').value);
     if (!id) return;
-    change('stream',{id,fps},()=>{
+    change('stream',{id,fps,text:source.selectedOptions[0].dataset.title},()=>{
       stream = {active:true,id,fps,title:source.selectedOptions[0]?.text};
       target.value = id;
+      updateTarget();
       resetCard();
     });
   };
@@ -245,6 +249,13 @@ const studio = (() => {
       if (!stream.active && prev.active) {
         revision++;
         clearImage();
+        $('response').hidden = true;
+        $('insight').textContent = '';
+        if (stream.error) {
+          source.value = target.value = '';
+          queued = null;
+          updateTarget();
+        }
       } else if (stream.active && !prev.active) {
         if (![...source.options].some(o=>o.value===stream.id)) source.add(new Option(stream.title,stream.id));
         source.value=stream.id;
@@ -266,10 +277,10 @@ const studio = (() => {
     if (issue!==lastIssue) {message(issue);lastIssue=issue;}
     if (Array.isArray(data.tasks)) {
       const key = JSON.stringify(data.tasks);
-      if (taskKey!==key && data.tasks.length) {
+      if (taskKey!==key) {
         taskKey = key;
         $('entries').replaceChildren();
-        for (const task of [...data.tasks].reverse()) remember(task.result || '',task);
+        for (const task of [...data.tasks].reverse()) remember(task);
       }
     }
     if (queued && !busy && !pending && !settings.open) {
@@ -299,7 +310,12 @@ $('adjust').ontoggle=async ()=>{
     $('switch').disabled=false;
   } catch (error) {status(error.message,'error');}
 };
-$('wav').onclick=()=>$('wavFile').click();
+$('wav').onclick=()=>{
+  $('prefs').requestSubmit();
+  if (settings.open) return;
+  page();
+  $('wavFile').click();
+};
 $('wavFile').onchange=async ()=>{
   const file=$('wavFile').files[0];
   $('wavFile').value='';

@@ -23,6 +23,12 @@ func TestNativeCaptureGateCancellation(t *testing.T) {
 // PrintWindow sends messages to the source thread. Pump these while a
 // separate worker observes a dedicated, non-activating test window.
 func TestNativeStream(t *testing.T) {
+	for _, change := range []string{"hide", "rename"} {
+		t.Run(change, func(t *testing.T) { testStreamLoss(t, change) })
+	}
+}
+
+func testStreamLoss(t *testing.T, change string) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	initDesktop()
@@ -49,7 +55,7 @@ func TestNativeStream(t *testing.T) {
 	var msg [8]uintptr
 	deadline := time.Now().Add(7 * time.Second)
 	var first int64
-	hidden := false
+	changed := false
 	for time.Now().Before(deadline) {
 		for i := 0; i < 50; i++ {
 			ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&msg[0])), h, 0, 0, 1)
@@ -60,18 +66,23 @@ func TestNativeStream(t *testing.T) {
 		}
 		info, data := s.Latest(0)
 		if !info.Active {
-			if !hidden || info.Error == "" || data != nil {
+			if !changed || info.Error == "" || data != nil {
 				t.Fatal("unexpected stream termination", info)
 			}
 			return
 		}
-		if len(data) > 0 && !hidden {
+		if len(data) > 0 && !changed {
 			if first == 0 {
 				first = info.Captured
 			}
 			if info.Captured > first {
-				winUI.NewProc("ShowWindow").Call(h, 0)
-				hidden = true
+				if change == "rename" {
+					newTitle, _ := syscall.UTF16PtrFromString("New document")
+					winUI.NewProc("SetWindowTextW").Call(h, uintptr(unsafe.Pointer(newTitle)))
+				} else {
+					winUI.NewProc("ShowWindow").Call(h, 0)
+				}
+				changed = true
 			}
 		}
 		time.Sleep(3 * time.Millisecond)

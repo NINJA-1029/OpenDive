@@ -2,26 +2,26 @@
 
 [![Windows build](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml/badge.svg)](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml)
 
-OpenDive 0.3.0 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
+OpenDive 0.3.1 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
 ## Get started
 
-1. Open the [Windows builds](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml), select a successful **main** run and download **OpenDive-Windows-x64** under Artifacts. GitHub may require sign-in.
+1. Open the [Windows builds](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml), select the successful run for the branch you want and download **OpenDive-Windows-x64** under Artifacts. GitHub may require sign-in.
 2. Extract the ZIP and run **OpenDive.exe** as a standard user. This build is unsigned. Check its origin and checksum before running. No installation, development tools or model account are needed.
-3. Click **Open Notepad**, then **Preview**. To launch it, switch to **Drive**, choose **Review step** and select **Run step**.
+3. Type **Open Notepad** in Preview and press Enter. Close the preview with **×**. To launch it, change the mode to **Drive**, press Enter and select **Run step**.
 4. In a disposable document, click inside the editing area. Return to OpenDive, refresh **Target**, pick the Notepad window, and try **Type Hello, world!**. Check the text before approving. Windows may ask you to switch to the target within seven seconds.
 5. Press **Esc** or click **Stop** to cancel. Stopping cannot undo input already sent. Use the window close button to exit.
 
-The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. Closing the page signals shutdown after a short reload grace period. If the browser crashes, shutdown follows about 100 seconds after the last connection.
+The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. Closing the page signals shutdown after a short reload grace period. If the browser crashes, shutdown follows about 90 seconds after the last successful status check, even if the island is visible. A suspended browser may trigger this safeguard.
 
 ## Continuous assistant
 
-Choose **Start listening** once. The console minimizes into a translucent, always-on-top island on Windows. Wait for **Listening**, then speak normally. No wake word is required. Click the island to reopen the console. The square ends the session. You can disable automatic minimization in **Settings**. Keep the browser window open while working in other apps.
+Choose **Start listening** once. The console minimizes into a translucent, always-on-top island on Windows. Wait for **Listening**, then speak normally. Most local commands work directly. Say “OpenDive” before typing or asking a model a question. Click the island to reopen the console. The square ends the session. You can disable automatic minimization in **Settings**. Keep the browser window open while working in other apps.
 
 | Say | Result |
 | --- | --- |
 | “Open Calculator”, “Open Notepad”, “Open Paint”, “Open Clock” | Launch a built-in application |
-| “Type hello there” | Enter text in a focused Notepad edit control |
+| “OpenDive, type hello there” | Enter text in a focused Notepad edit control |
 | “Scroll down two”, “page up” | Navigate the active supported browser or Notepad |
 | “Next tab”, “new tab”, “zoom in”, “reset zoom” | Control the active Chrome, Edge, Brave or Firefox window |
 | “Volume down”, “next track”, “toggle playback” | Send a Windows volume or media key |
@@ -29,18 +29,21 @@ Choose **Start listening** once. The console minimizes into a translucent, alway
 | “Cancel” or “never mind” | Interrupt the turn and clear follow-up context |
 | “Stop listening” or “go to sleep” | End the voice session |
 
-A short pause groups speech fragments. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Ask a follow-up within 45 seconds to use recent conversational context. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.
+A short pause groups local command fragments. Keep the cue and your question in one utterance. A new phrase replaces a pending cued request. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Say “OpenDive” and ask a follow-up within 45 seconds to use recent conversational context. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.
 
-**Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
+**Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Typing, navigation and scrolling check the foreground window and focused control from speech onset. Keep focus steady until the command completes. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
 
 ### Spoken questions and privacy
 
 - For conversation, open **Settings** and select a local OpenAI-compatible model that can return JSON, or configure a provider and enable **Use this provider for spoken questions**. API keys and these preferences last for this session. A local endpoint may itself forward requests depending on its configuration.
-- Speech recognition and synthesis use Windows desktop speech. The assistant sends no microphone audio to a model. With a model enabled for voice, unmatched phrases and recent context can go to that provider as text. This can include nearby conversations. Fees may apply.
+- Speech recognition and synthesis use Windows desktop speech. The assistant sends no microphone audio to a model. With a model enabled for voice, questions beginning with “OpenDive” and recent addressed context can go to that provider as text. The cue does not identify the speaker. Nearby speech may be picked up in the same utterance. Fees may apply.
 - A local filter skips common credential, financial and personal data patterns. It can miss sensitive details or block harmless requests. Avoid confidential conversations while listening. End the session before handling private information.
 - Windows needs a microphone, a desktop speech language pack and Windows PowerShell with System.Speech. Check desktop microphone permissions if recognition fails. A managed computer may block PowerShell or compilation of the speech callbacks.
 
 ## Console modes
+
+Use the selector under the text box. The window picker opens for modes that may need a target and when a model is configured. In offline Preview, use the window icon to choose a target. Window titles load only on demand. Click the OpenDive logo to return home. Session Activity hides literal Type commands. Other prompts and results can remain visible until cleared.
+
 
 | Mode | Behavior |
 | --- | --- |
@@ -66,9 +69,9 @@ Use one command at a time. Coordinates range from 0 to 1000 across the entire wi
 
 ## Dictation and Live
 
-In **Live**, start a selected window stream at 1–5 FPS. Watch with AI can share changed frames automatically up to 60 times per run. Enabling MCP lets trusted clients read the shared window and request actions through `OpenDive.exe mcp`. Pairing temporarily writes a token in the user cache under `OpenDive/session.json`. Disconnect to revoke it. Wake-word dictation in Live requires “OpenDive” before each command.
+In **Live**, start a selected window stream at 1–5 FPS. A detected title change stops capture and clears the frame. Refresh and select the window again to resume. Pages and tabs with the same title can still change content. Keep private material out of a shared window. Watch with AI can share changed frames automatically up to 60 times per run. Enabling MCP lets trusted clients read the shared window and request actions through `OpenDive.exe mcp`. Pairing temporarily writes a token in the user cache under `OpenDive/session.json`. Disconnect to revoke it. Wake-word dictation in Live requires “OpenDive” before each command.
 
-Click **Dictate** or press **Ctrl+Alt+Space** for one utterance. Wait for the listening state, speak, then review the transcript before submitting. Use **Settings** at the top right for spoken replies. Dictation and playback use the installed Windows desktop speech components through Windows PowerShell. They need an installed speech pack and appropriate audio devices. If the shortcut is taken, use the microphone button. Check desktop microphone permissions if listening fails.
+Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait for the listening state, speak, then review the transcript before submitting. Use **Settings** at the top right for spoken replies. Dictation and playback use the installed Windows desktop speech components through Windows PowerShell. They need an installed speech pack and appropriate audio devices. If the shortcut is taken, use the microphone button. Check desktop microphone permissions if listening fails.
 
 ## Screen questions and multistep tasks
 

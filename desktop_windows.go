@@ -239,6 +239,9 @@ func renderWindow(ctx context.Context, id string) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
+	if err := checkSelection(ctx, t.Window); err != nil {
+		return nil, err
+	}
 	if t.Width > 16384 || t.Height > 16384 || t.Width*t.Height > 24000000 {
 		return nil, errors.New("resize the window before capture")
 	}
@@ -276,8 +279,12 @@ func renderWindow(ctx context.Context, id string) ([]byte, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if _, e = lookupWindow(id); e != nil {
+	current, e := lookupWindow(id)
+	if e != nil {
 		return nil, e
+	}
+	if err := checkSelection(ctx, current.Window); err != nil {
+		return nil, err
 	}
 	hdr := dibHeader{size: 40, width: int32(w), height: -int32(h), planes: 1, bpp: 32}
 	raw := make([]byte, w*h*4)

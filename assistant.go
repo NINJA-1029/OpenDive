@@ -53,11 +53,24 @@ type voiceEvent struct {
 	kind, text string
 	turn       uint64
 }
+
+// Bind input to the native window and control present at speech onset.
+// No window title, screenshot or field contents enter the conversation.
+type voiceFocus struct {
+	window, thread, control uintptr
+	pid                     uint32
+}
+
+func (f voiceFocus) matches(next voiceFocus) bool {
+	return f.window != 0 && f.thread != 0 && f.pid != 0 && f.control != 0 && f == next
+}
+
 type conversation struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	events  chan voiceEvent
-	act     func(context.Context, Action) error
+	focus   func() voiceFocus
+	act     func(context.Context, Action, voiceFocus) error
 	answer  func(context.Context, string, string) (string, error)
 	say     func(context.Context, string) error
 	publish func(string, string)
@@ -101,7 +114,7 @@ func (s *service) startAssistant(r request) error {
 	ctx, cancel := context.WithCancel(s.ctx)
 	v := &conversation{
 		ctx: ctx, cancel: cancel, events: make(chan voiceEvent, 32),
-		act: voiceAction, say: newPlayback(ctx), settle: 350 * time.Millisecond,
+		focus: foregroundFocus, act: voiceAction, say: newPlayback(ctx), settle: 350 * time.Millisecond,
 	}
 	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
 	if p.Vendor != "offline" {
@@ -132,10 +145,10 @@ func (s *service) startAssistant(r request) error {
 	return nil
 }
 
-var privateSpeech = regexp.MustCompile(`(?i)\b(pass[ -]?(word|code|phrase)|pin|otp|one[ -]?time|verification|security code|secret|token|api[ -]?key|private|sensitive|credentials?|login|sign in|bank(ing)?|account|card|cvv|payment|pay|transfer|purchase|buy|social security|aadhaar|passport|address|phone|e-?mail|clipboard|medical|health record|salary|tax|messages?|inbox|contacts?|screenshot|screen|files?|documents?|upload|share|send|delete|remove|format disk|terminal|powershell|command prompt)\b|@|https?://|[a-z0-9_-]{24,}|(\d[ .-]*){4,}|((zero|one|two|three|four|five|six|seven|eight|nine)[ ,-]+){3}(zero|one|two|three|four|five|six|seven|eight|nine)\b`)
+var privateSpeech = regexp.MustCompile(`(?i)\b(pass[ -]?(word|code|phrase)|pin|otp|access code|recovery (code|phrase)|seed phrase|auth(entication)? code|two factor|routing number|ssn|one[ -]?time|verification|security code|secret|token|api[ _-]?key|bearer|ssh[ -]?key|private|sensitive|credentials?|login|sign in|bank(ing)?|account|card|cvv|payment|pay|transfer|purchase|buy|social security|aadhaar|passport|address|phone|e-?mail|clipboard|medical|health record|salary|tax|messages?|inbox|contacts?|screenshot|screen|files?|documents?|upload|share|send|delete|remove|format disk|terminal|powershell|command prompt)\b|@|https?://|[a-z0-9_-]{24,}|(\d[ .-]*){4,}|((zero|one|two|three|four|five|six|seven|eight|nine)[ ,-]+){3}(zero|one|two|three|four|five|six|seven|eight|nine)\b`)
 
 func privateText(s string) bool {
-	return len(s) > 2400 || privateSpeech.MatchString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0
+	return len(s) > 2400 || privateSpeech.MatchString(s) || privateSpeech.MatchString(normalizedSpeech(s)) || strings.IndexFunc(s, unicode.IsControl) >= 0
 }
 func normalizedSpeech(s string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
@@ -180,7 +193,7 @@ func voiceIntent(raw string) (Action, string, bool) {
 	case "hello", "hi", "hey", "hello opendive":
 		return Action{}, "I'm listening. How can I help?", true
 	case "help", "what can you do":
-		return Action{}, "Try opening Calculator, scrolling down, or asking a question. Say stop listening to end the session.", true
+		return Action{}, "Try opening Calculator or scrolling down. Say OpenDive before a question. Say stop listening to end the session.", true
 	}
 	if !strings.HasPrefix(strings.ToLower(text), "type ") {
 		text = strings.TrimRight(text, "!?")
@@ -212,7 +225,20 @@ func voiceIntent(raw string) (Action, string, bool) {
 
 const privacyReply = "I skipped that for privacy."
 
-func (v *conversation) respond(ctx context.Context, q, prior string) string {
+// A cue is valid for a single recognition result. Never treat ambient speech
+// as a follow-up just because an earlier turn was addressed to the model.
+func modelQuestion(raw string) string {
+	q, addressed := wakeCommand(raw)
+	if !addressed || privateText(raw) {
+		return ""
+	}
+	if _, _, local := voiceIntent(raw); local {
+		return ""
+	}
+	return q
+}
+
+func (v *conversation) respond(ctx context.Context, q, prior string, focus voiceFocus) string {
 	if privateText(q) || privateText(prior) {
 		return privacyReply
 	}
@@ -222,11 +248,18 @@ func (v *conversation) respond(ctx context.Context, q, prior string) string {
 			if ctx.Err() != nil {
 				return ""
 			}
-			if err := v.act(ctx, a); err != nil {
+			if _, addressed := wakeCommand(q); a.Kind == "type" && !addressed {
+				return "Say OpenDive before typing."
+			}
+			if err := v.act(ctx, a, focus); err != nil {
 				return "I couldn't do that here. Check the active app."
 			}
 		}
 		return reply
+	}
+	q = modelQuestion(q)
+	if q == "" || ctx.Err() != nil {
+		return ""
 	}
 	if v.answer == nil {
 		return "I can run local commands. For questions, connect a model in Settings."
@@ -245,6 +278,8 @@ func (v *conversation) respond(ctx context.Context, q, prior string) string {
 // process/request and the sequence check discards late completions as well.
 func (v *conversation) loop() string {
 	var seq uint64
+	var focus voiceFocus
+	bound := false
 	var interrupt context.CancelFunc
 	var pending, current, prior, echo, phase string
 	var until, echoUntil time.Time
@@ -271,9 +306,9 @@ func (v *conversation) loop() string {
 		if phase == "Speaking" {
 			echoUntil = time.Now().Add(900 * time.Millisecond)
 		}
-		if phase == "Thinking" && current != "" && v.answer != nil && !privateText(current) {
-			if _, _, local := voiceIntent(current); !local {
-				prior = briefContext(strings.TrimSpace(prior + " " + current))
+		if phase == "Thinking" && v.answer != nil {
+			if question := modelQuestion(current); question != "" {
+				prior = briefContext(strings.TrimSpace(prior + " " + question))
 				until = time.Now().Add(45 * time.Second)
 			}
 		}
@@ -287,6 +322,7 @@ func (v *conversation) loop() string {
 		case <-v.ctx.Done():
 			return ""
 		case <-deadline:
+			bound = false
 			disarm()
 			if phase == "Hearing" || pending == "" {
 				pending = ""
@@ -301,11 +337,11 @@ func (v *conversation) loop() string {
 			set("Thinking", "")
 			ctx, stop := context.WithTimeout(v.ctx, 45*time.Second)
 			interrupt = stop
-			go func(n uint64, q, contextText string) {
+			go func(n uint64, q, contextText string, target voiceFocus) {
 				defer stop()
-				result := v.respond(ctx, q, contextText)
+				result := v.respond(ctx, q, contextText, target)
 				v.send(voiceEvent{"answer", result, n})
-			}(seq, current, prior)
+			}(seq, current, prior, focus)
 		case e := <-v.events:
 			if v.ctx.Err() != nil {
 				return ""
@@ -316,6 +352,11 @@ func (v *conversation) loop() string {
 			case "error":
 				return e.text
 			case "start", "partial", "final", "empty":
+				if e.kind == "empty" {
+					bound = false
+				} else if v.focus != nil && (!bound || (e.kind == "start" && pending == "")) {
+					focus, bound = v.focus(), true
+				}
 				// During playback wait for the first non-echo hypothesis. A headset
 				// remains preferable on machines without acoustic echo cancellation.
 				if e.kind == "start" {
@@ -355,6 +396,7 @@ func (v *conversation) loop() string {
 					return ""
 				case "stop", "stop talking", "stop speaking", "hold on", "cancel", "never mind", "nevermind", "quiet", "pause", "forget that":
 					cancel()
+					bound = false
 					pending, current, prior, echo = "", "", "", ""
 					set("Listening", "")
 					continue
@@ -362,14 +404,22 @@ func (v *conversation) loop() string {
 				if phase != "Hearing" {
 					listen()
 				}
-				if privateText(cmd) {
+				// A second recognition result replaces a cued phrase. Appending
+				// uncued fragments could leak a bystander into a model request.
+				if privateText(e.text) {
 					pending = "private"
 				} else if pending != "private" {
-					if strings.HasPrefix(strings.ToLower(cmd), "actually ") {
-						pending = ""
-						cmd = cmd[len("actually "):]
+					_, addressed := wakeCommand(e.text)
+					if addressed || wakePrefix.MatchString(pending) {
+						pending = strings.TrimSpace(e.text)
+					} else if strings.HasPrefix(strings.ToLower(cmd), "actually ") {
+						pending = strings.TrimSpace(cmd[len("actually "):])
+					} else {
+						pending = strings.TrimSpace(pending + " " + cmd)
 					}
-					pending = strings.TrimSpace(pending + " " + cmd)
+					if !addressed && wakePrefix.MatchString(pending) {
+						pending = ""
+					}
 					if privateText(pending) {
 						pending = "private"
 					}
@@ -380,10 +430,16 @@ func (v *conversation) loop() string {
 				if e.turn != seq || phase != "Thinking" {
 					continue
 				}
+				if e.text == "" {
+					current = ""
+					cancel()
+					set("Listening", "")
+					continue
+				}
 				if e.text == privacyReply {
 					prior = ""
-				} else if _, _, local := voiceIntent(current); !local && v.answer != nil {
-					prior = briefContext(current + " / " + e.text)
+				} else if q := modelQuestion(current); q != "" && v.answer != nil {
+					prior = briefContext(q + " / " + e.text)
 					until = time.Now().Add(45 * time.Second)
 				} else {
 					prior = ""

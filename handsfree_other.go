@@ -13,6 +13,7 @@ func continuousSpeech(ctx context.Context, _ func(string)) error {
 func watchPushToTalk(context.Context, *service) {}
 
 func conversationSpeech(context.Context, func(string, string)) error { return unavailable }
-func voiceAction(context.Context, Action) error                      { return unavailable }
+func foregroundFocus() voiceFocus                                    { return voiceFocus{} }
+func voiceAction(context.Context, Action, voiceFocus) error          { return unavailable }
 
 func newPlayback(context.Context) func(context.Context, string) error { return speak }

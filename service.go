@@ -88,6 +88,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	startMu     sync.Mutex
 	assistant   companion
 	island      islandHost
 	raw         effects
@@ -129,6 +130,7 @@ func (s *service) status() any {
 	v["mcp"] = s.link.active()
 	v["tasks"] = s.activity.list("")
 	s.activity.mu.Lock()
+	v["reviewPending"] = s.activity.ticket != ""
 	if s.activity.review != nil {
 		v["client"] = s.activity.review
 		s.activity.review = nil
@@ -140,6 +142,15 @@ func (s *service) status() any {
 }
 
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
+	// Serialize conflicting mode starts. Stop and status never wait for this lock.
+	switch op {
+	case "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
+		s.startMu.Lock()
+		defer s.startMu.Unlock()
+		if s.detached.Load() || s.ctx.Err() != nil {
+			return nil, errors.New("reopen the console first")
+		}
+	}
 	if s.assistant.status().Active {
 		switch op {
 		case "voice", "speak", "stream", "handsfree", "start", "watch", "connect":
@@ -160,6 +171,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		}
 		return struct{}{}, s.island.minimize(r.Text)
 	case "status":
+		s.last.Store(time.Now().Unix())
 		s.detached.Store(false)
 		return s.status(), nil
 	case "detach":
@@ -172,7 +184,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		})
 	case "stream":
 		s.endStream()
-		return struct{}{}, s.stream.Start(s.ctx, s.raw, r.ID, r.FPS)
+		return struct{}{}, s.stream.startSelected(s.ctx, s.raw, r.ID, r.Text, r.FPS)
 	case "unstream":
 		s.endStream()
 	case "frame":
@@ -269,7 +281,6 @@ func (s *service) handler() http.Handler {
 			enc.Encode(map[string]string{"error": "invalid or oversized request"})
 			return
 		}
-		s.last.Store(time.Now().Unix())
 		out, err := s.dispatch(r.Context(), strings.TrimPrefix(r.URL.Path, "/api/"), input)
 		if err != nil {
 			w.WriteHeader(400)
@@ -278,6 +289,12 @@ func (s *service) handler() http.Handler {
 		}
 		enc.Encode(out)
 	})
+}
+
+// Background browser timers can run only once per minute. Allow for that,
+// but a stale window handle or frame request must never keep capture alive.
+func (s *service) expired(now time.Time) bool {
+	return now.Unix()-s.last.Load() >= 90
 }
 
 func (s *service) monitor() {
@@ -300,7 +317,8 @@ func (s *service) monitor() {
 				s.disconnect()
 				s.watch.stop()
 			}
-			if now.Unix()-s.last.Load() > 100 && !(s.assistant.status().Active && s.island.alive()) {
+			if s.expired(now) {
+				s.stop(false)
 				s.quit()
 				return
 			}
@@ -339,6 +357,8 @@ func main() {
 	go s.monitor()
 	go watchPushToTalk(ctx, s)
 	go watchTalk(ctx, func() {
+		s.startMu.Lock()
+		defer s.startMu.Unlock()
 		if s.hands.running() || s.assistant.status().Active {
 			return
 		}

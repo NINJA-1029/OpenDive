@@ -239,3 +239,40 @@ func TestStreamConcurrentControls(t *testing.T) {
 		t.Fatal("stream active after final stop")
 	}
 }
+
+func TestStreamRejectsChangedTitle(t *testing.T) {
+	var s windowStream
+	defer s.Stop()
+	var renamed atomic.Bool
+	fx := streamFixture(func(ctx context.Context, id string) ([]byte, error) {
+		current := Window{ID: id, Title: "Document", App: "editor.exe"}
+		if renamed.Load() {
+			current.Title = "Other tab"
+		}
+		return []byte("pixels"), checkSelection(ctx, current)
+	})
+	if s.startSelected(t.Context(), fx, "a", "Previous tab", 5) == nil {
+		t.Fatal("accepted stale selection")
+	}
+	if err := s.Start(t.Context(), fx, "a", 5); err != nil {
+		t.Fatal(err)
+	}
+	streamWait(t, func() bool { return s.Status().Seq > 0 })
+	renamed.Store(true)
+	streamWait(t, func() bool { return !s.Status().Active })
+	if info, data := s.Latest(0); data != nil || info.Title != "" || info.Error == "" {
+		t.Fatal("failed to revoke frame", info)
+	}
+}
+
+func TestOnlyStatusRenewsCapture(t *testing.T) {
+	s := service{ctx: t.Context()}
+	now := time.Now()
+	s.last.Store(now.Add(-91 * time.Second).Unix())
+	if _, err := s.dispatch(t.Context(), "frame", request{}); err != nil || !s.expired(now) {
+		t.Fatal("frame renewed capture", err)
+	}
+	if _, err := s.dispatch(t.Context(), "status", request{}); err != nil || s.expired(now.Add(time.Minute)) || !s.expired(now.Add(92*time.Second)) {
+		t.Fatal("invalid status lifetime", err)
+	}
+}

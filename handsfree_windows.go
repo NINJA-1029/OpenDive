@@ -191,9 +191,23 @@ func conversationSpeech(ctx context.Context, event func(string, string)) error {
 	})
 }
 
+func foregroundFocus() voiceFocus {
+	h, _, _ := getFront.Call()
+	if h == 0 {
+		return voiceFocus{}
+	}
+	thread, pid := ownerOf(h)
+	t := winTarget{handle: h, thread: thread, pid: pid}
+	control, err := t.keyboardWindow()
+	if err != nil || !t.front() {
+		return voiceFocus{}
+	}
+	return voiceFocus{h, thread, control, pid}
+}
+
 // Operate on the foreground only. Never activate a different app or read a
 // screenshot, document, selection or clipboard to fulfill a voice command.
-func voiceAction(ctx context.Context, a Action) error {
+func voiceAction(ctx context.Context, a Action, expected voiceFocus) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -207,8 +221,10 @@ func voiceAction(ctx context.Context, a Action) error {
 	if a.Kind == "open" {
 		return perform(ctx, "", "drive", a)
 	}
-	h, _, _ := getFront.Call()
-	t, err := inspectWindow(h)
+	if !expected.matches(foregroundFocus()) {
+		return inactive
+	}
+	t, err := inspectWindow(expected.window)
 	if err != nil {
 		return err
 	}
@@ -221,23 +237,23 @@ func voiceAction(ctx context.Context, a Action) error {
 		if app != "notepad.exe" {
 			return inactive
 		}
-		focus, err := t.keyboardWindow()
-		if err != nil {
-			return err
-		}
+		focus := expected.control
 		var name [128]uint16
 		winUI.NewProc("GetClassNameW").Call(focus, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
 		class := strings.ToLower(syscall.UTF16ToString(name[:]))
 		if class != "edit" && !strings.HasPrefix(class, "richedit") {
 			return inactive
 		}
-		return t.typeText(ctx, a.Text, true)
+		return t.typeInto(ctx, a.Text, true, focus)
 	}
 	if a.Kind == "press" && !browser && strings.HasPrefix(a.Key, "ctrl+") {
 		return inactive
 	}
 	if err := t.check(ctx, true, false); err != nil {
 		return err
+	}
+	if !expected.matches(foregroundFocus()) {
+		return inactive
 	}
 	if a.Kind == "press" {
 		return drivePress(a.Key)

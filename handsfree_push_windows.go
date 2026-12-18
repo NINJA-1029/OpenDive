@@ -134,6 +134,8 @@ func watchPush(ctx context.Context, vk uint32, start, release func()) error {
 func watchPushToTalk(ctx context.Context, s *service) {
 	var release chan struct{}
 	begin := func() {
+		s.startMu.Lock()
+		defer s.startMu.Unlock()
 		if s.detached.Load() || time.Now().Unix()-s.last.Load() >= 8 || s.hands.running() || s.assistant.status().Active {
 			return
 		}

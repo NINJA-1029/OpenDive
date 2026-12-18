@@ -12,19 +12,22 @@ import (
 
 func TestVoiceBoundary(t *testing.T) {
 	v := conversation{
-		act: func(context.Context, Action) error { t.Fatal("blocked request reached desktop"); return nil },
+		act: func(context.Context, Action, voiceFocus) error {
+			t.Fatal("blocked request reached desktop")
+			return nil
+		},
 		answer: func(context.Context, string, string) (string, error) {
 			t.Fatal("blocked request reached model")
 			return "", nil
 		},
 	}
 	for _, phrase := range []string{"type my password", "pin one two three four", "open https://example.com", "call 1 2 3 4", "send my notes", "read my clipboard", "a@b.com", "my API key is xyz", "show bank balance", "delete all messages"} {
-		if v.respond(t.Context(), phrase, "") != privacyReply {
+		if v.respond(t.Context(), phrase, "", voiceFocus{}) != privacyReply {
 			t.Errorf("failed to filter %q", phrase)
 		}
 	}
 	for _, phrase := range []string{"press enter", "click 1 1", "cut", "paste", "press alt+f4", "open settings", "close tab"} {
-		if !strings.Contains(v.respond(t.Context(), phrase, ""), "console") {
+		if !strings.Contains(v.respond(t.Context(), phrase, "", voiceFocus{}), "console") {
 			t.Error(phrase)
 		}
 	}
@@ -98,16 +101,14 @@ func TestVoiceBargeIn(t *testing.T) {
 	}
 	go func() { finished <- v.loop() }()
 	emit := func(kind, text string) { v.send(voiceEvent{kind: kind, text: text}) }
-	emit("final", "describe")
-	emit("start", "")
-	emit("final", "the sky")
+	emit("final", "OpenDive describe the sky")
 	first := awaitVoice(t, answers)
 	if first.q != "describe the sky" {
 		t.Fatal(first.q)
 	}
 	emit("start", "")
 	awaitVoice(t, first.ctx.Done())
-	emit("final", "at noon")
+	emit("final", "OpenDive at noon")
 	second := awaitVoice(t, answers)
 	if second.prior != first.q || second.q != "at noon" {
 		t.Fatal(second)
@@ -119,7 +120,7 @@ func TestVoiceBargeIn(t *testing.T) {
 	emit("partial", "blue with")
 	emit("partial", "and at night")
 	awaitVoice(t, spoken.ctx.Done())
-	emit("final", "and at night")
+	emit("final", "OpenDive and at night")
 	third := awaitVoice(t, answers)
 	if !strings.Contains(third.prior, "at noon") || !strings.Contains(third.prior, "Blue with clouds") {
 		t.Fatal(third)
@@ -132,7 +133,7 @@ func TestVoiceBargeIn(t *testing.T) {
 func TestVoiceCancellationBeforeDispatch(t *testing.T) {
 	acts := make(chan Action, 4)
 	v := conversation{ctx: t.Context(), events: make(chan voiceEvent, 8), settle: 20 * time.Millisecond, publish: func(string, string) {},
-		act: func(_ context.Context, a Action) error { acts <- a; return nil }, say: func(context.Context, string) error { return nil }}
+		act: func(_ context.Context, a Action, _ voiceFocus) error { acts <- a; return nil }, say: func(context.Context, string) error { return nil }}
 	done := make(chan string, 1)
 	go func() { done <- v.loop() }()
 	for _, text := range []string{"open calculator", "cancel", "open paint"} {
@@ -140,6 +141,70 @@ func TestVoiceCancellationBeforeDispatch(t *testing.T) {
 	}
 	if a := awaitVoice(t, acts); a.Text != "paint" {
 		t.Fatal(a)
+	}
+	v.send(voiceEvent{kind: "final", text: "stop listening"})
+	awaitVoice(t, done)
+}
+
+func TestOnlyAddressedSpeechReachesModel(t *testing.T) {
+	calls := make(chan string, 8)
+	idle := make(chan bool, 4)
+	v := conversation{ctx: t.Context(), events: make(chan voiceEvent, 16), settle: 10 * time.Millisecond,
+		publish: func(phase, _ string) {
+			if phase == "Listening" {
+				idle <- true
+			}
+		}, say: func(context.Context, string) error { return nil },
+		answer: func(_ context.Context, q, prior string) (string, error) {
+			calls <- q + "|" + prior
+			return "Blue", nil
+		},
+		act: func(context.Context, Action, voiceFocus) error { t.Fatal("unexpected input"); return nil },
+	}
+	for _, phrase := range []string{"someone nearby", "type hello", "OpenDive my api_key is abc", "OpenDive recovery phrase", "OpenDive my pass.word"} {
+		v.respond(t.Context(), phrase, "", voiceFocus{})
+	}
+	done := make(chan string, 1)
+	go func() { done <- v.loop() }()
+	for _, phrase := range []string{"OpenDive describe the sky", "nearby conversation"} {
+		v.send(voiceEvent{kind: "final", text: phrase})
+	}
+	awaitVoice(t, idle)
+	v.send(voiceEvent{kind: "final", text: "OpenDive what is blue"})
+	if call := awaitVoice(t, calls); call != "what is blue|" {
+		t.Fatal(call)
+	}
+	v.send(voiceEvent{kind: "final", text: "stop listening"})
+	awaitVoice(t, done)
+}
+
+func TestVoiceTargetAtSpeechStart(t *testing.T) {
+	initial := voiceFocus{10, 20, 30, 40}
+	for _, next := range []voiceFocus{{11, 20, 30, 40}, {10, 21, 30, 40}, {10, 20, 31, 40}, {10, 20, 30, 41}, {}} {
+		if initial.matches(next) || (voiceFocus{}).matches(voiceFocus{}) {
+			t.Fatal("accepted changed or missing focus")
+		}
+	}
+	got := make(chan voiceFocus, 1)
+	calls := 0
+	v := conversation{ctx: t.Context(), events: make(chan voiceEvent, 8), settle: time.Millisecond,
+		publish: func(string, string) {}, say: func(context.Context, string) error { return nil },
+		focus: func() voiceFocus {
+			calls++
+			if calls == 1 {
+				return initial
+			}
+			return voiceFocus{}
+		},
+		act: func(_ context.Context, _ Action, f voiceFocus) error { got <- f; return nil },
+	}
+	done := make(chan string, 1)
+	go func() { done <- v.loop() }()
+	v.send(voiceEvent{kind: "start"})
+	v.send(voiceEvent{kind: "partial", text: "type"})
+	v.send(voiceEvent{kind: "final", text: "OpenDive type hello"})
+	if !initial.matches(awaitVoice(t, got)) {
+		t.Fatal("target rebound after speech began")
 	}
 	v.send(voiceEvent{kind: "final", text: "stop listening"})
 	awaitVoice(t, done)

@@ -273,3 +273,20 @@ func TestFailedCaptureNeverCallsProvider(t *testing.T) {
 		t.Fatal("unexpected fallback")
 	}
 }
+
+func TestHistoryDoesNotRetainTypedText(t *testing.T) {
+	s := service{ctx: t.Context()}
+	f := setupFixture()
+	s.app.fx = f.fx
+	out, job, err := s.taskStep(t.Context(), "start", request{Goal: "TyPe sample line", Mode: "drive", ID: "editor"}, "")
+	if err != nil || out.Phase != "approve" || !strings.Contains(out.Label, "sample line") {
+		t.Fatal(out, err)
+	}
+	if strings.Contains(job.Goal+job.Result, "sample line") {
+		t.Fatal("review leaked into activity")
+	}
+	_, job, err = s.taskStep(t.Context(), "advance", request{Ticket: out.Ticket}, "")
+	if err != nil || strings.Contains(job.Goal+job.Result, "sample line") {
+		t.Fatal("completed task leaked into activity", err)
+	}
+}

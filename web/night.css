@@ -9,24 +9,38 @@ body {
   background:radial-gradient(ellipse at 32% 12%,#18483f42,transparent 43%),
              radial-gradient(ellipse at 79% 20%,#43358439,transparent 48%);
 }
-header,footer {background:#0b0d13a3;backdrop-filter:blur(24px)}
-header .bar {min-height:66px}
-.identity {font-size:20px}
+footer {background:#0b0d13a3;backdrop-filter:blur(24px)}
+header {background:transparent;border:0}
+header .bar {min-height:72px;gap:4px}
+nav {margin-left:auto}
+nav button,#settings {min-height:40px;min-width:40px}
+#settings {margin-left:0}
+.identity {padding:6px;border-radius:12px;font-size:20px}
+body[data-page=console] main {
+  min-height:calc(100svh - 72px);display:grid;grid-template-columns:minmax(0,1fr);align-content:center;
+  padding:22px 0 clamp(78px,15vh,144px)
+}
+#work {max-width:650px;margin:auto}
+#home:has(#review:not([hidden])) :is(.hero,#work) {display:none}
+body.idle:not(:has(#running:not([hidden]))):not(:has(#mic[aria-pressed=true])) footer {display:none}
+.disconnected #work,.disconnected #voicePill {display:none}
+.disconnected #status {overflow:visible;white-space:normal}
+
 .identity img {width:30px;height:30px}
 nav button, #settings {border-radius:24px;font-weight:500}
 #settings {gap:8px;padding:9px 13px}
-#engine {padding:0;border:0}
+
 main {width:min(92%,800px);padding:clamp(20px,4vh,52px) 0 82px}
-.hero {text-align:center;padding:4px 0 26px;isolation:isolate}
+.hero {text-align:center;padding:4px 0 32px;isolation:isolate}
 .hero h1 {font-size:clamp(30px,4.5vw,42px);font-weight:550;letter-spacing:-.045em}
 .hero p {font-size:14px;margin-top:8px}
-#wave {width:100%;height:96px;right:0;top:-9px;opacity:.65;pointer-events:none}
+#wave {width:100%;height:102px;right:0;top:-17px;opacity:.84;pointer-events:none}
 #voicePill {
   position:relative;display:inline-flex;align-items:center;
   background:linear-gradient(175deg,#171d25db,#05060bf5);
   box-shadow:0 8px 34px #0007,inset 0 1px 0 #ffffff17,0 0 26px #70f3ca0d;
   border:1px solid #ffffff26;backdrop-filter:blur(16px);
-  border-radius:40px;margin:6px auto 20px;overflow:hidden
+  border-radius:40px;margin:6px auto 30px;overflow:hidden
 }
 #assistant {min-height:52px;gap:16px;padding:10px 23px;border-radius:36px}
 #assistant[aria-pressed=true] {color:#ffafbf}
@@ -51,22 +65,34 @@ body[data-voice=Speaking] .meters i {background:#81ccff}
 }
 #composer:focus-within {border-color:#77ecc888;box-shadow:0 0 0 3px #69dcb10c}
 .target {border-color:var(--line)}
-button:hover:not(:disabled),.tiles label:hover {background:#ffffff0c}
+button:hover:not(:disabled) {background:#ffffff0c}
 input,select,.target select,#watchGoal,#viewport,#instructions,#adjust input,#adjust select,kbd,#wav,.tag {
   background:#ffffff09;border-color:var(--line);color:var(--ink)
 }
 select option {background:#171c26}
-#mic,.liveOptions button,#running,.tag.on {background:var(--wash);color:var(--accent)}
-#examples button {border-color:var(--line)}
-#examples button:hover {color:var(--accent);border-color:#88f2d258}
+.liveOptions button,#running,.tag.on {background:var(--wash);color:var(--accent)}
 textarea::placeholder,input::placeholder {color:#929caf}
-textarea {min-height:82px;font-size:18px}
-.actions {padding:10px 18px 16px}
+#prompt {min-height:74px;font-size:17px;padding:19px 21px 0}
+.actions {padding:9px 14px 14px;gap:6px}
+#mode {padding:8px 9px;font-size:13px;cursor:pointer;border-radius:20px;field-sizing:content;min-height:38px}
+#mic,#pick,#submit {width:40px;height:40px;padding:0;border-radius:50%}
+#mic:not([aria-pressed=true]),#pick {color:var(--muted);background:transparent}
+#mic {margin-left:auto}
+#mic:hover:not(:disabled),#pick:hover:not(:disabled),#pick[aria-expanded=true] {color:var(--accent);background:var(--wash)}
+#submit svg {transform:rotate(-90deg);width:21px;height:21px}
+#targetRow select {flex:1}
+#stage {background:radial-gradient(ellipse at 50% 55%, #202b40,transparent 85%),#101624}
+#telemetry {background:#0e1420}
+#monitor:not(.active) #telemetry {display:none}
+#prefs #wav {margin-top:12px}
+#prefs .check {align-items:flex-start;line-height:1.4}
+#prefs input[type=checkbox] {margin-top:2px}
+#review {margin:0}
+#review .top {gap:12px}
+#voicePill:focus-within {outline:2px solid var(--accent);outline-offset:3px}
+#assistant:focus-visible,#float:focus-visible {outline-offset:-4px}
 .primary {color:#08221c;background:var(--accent);box-shadow:none}
 .primary:hover:not(:disabled) {background:#adffe4}
-#modes {margin-top:26px}
-.tiles label:has(:checked){border-color:#88f2d29c;box-shadow:none}
-.tiles input {accent-color:var(--accent)}
 #stop,#liveError {color:#ff9db2}
 #stop:hover:not(:disabled),#studio button.end,#mic[aria-pressed=true],#studio button.end:hover {background:#ff66881c;color:#ffa4bb}
 .led {background:var(--accent);box-shadow:0 0 0 4px var(--wash)}
@@ -76,7 +102,14 @@ dialog::backdrop {background:#03050baf;backdrop-filter:blur(8px)}
 #prefs p {font-size:13px}
 #prefs input[type=checkbox] {flex-shrink:0}
 @media(max-width:520px){
+  .identity {font-size:17px;gap:7px}
+  header .bar {gap:0}
   #settings {padding:8px}
+  #wave {width:100%;right:0;top:-21px;height:94px}
+  .actions {padding:8px 10px 10px;gap:3px}
+  #mode {max-width:115px;padding:7px 4px}
+  #prompt {font-size:16px;padding:16px}
+  #mic,#pick,#submit {width:36px;height:36px}
   #voicePill {margin-top:0}
   .hero {padding-bottom:20px}
   .hero p {font-size:13px}
