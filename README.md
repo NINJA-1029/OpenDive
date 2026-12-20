@@ -87,7 +87,7 @@ Use one command at a time. Coordinates range from 0 to 1000 across the entire wi
 
 Each selected-window capture runs in one disposable process with a five-second timeout. Cancellation terminates the helper. A new request waits up to 500 ms for the slot and then has its own five-second budget, plus Windows process teardown. If recovery is still in progress, retry the selected window. OpenDive never substitutes desktop pixels. On Windows, run `go test -v -run TestRepeatedCaptureRecovery` to log recovery time, parent handles and private bytes for each cycle.
 
-In **Live**, start a selected window stream at 1–5 FPS. A detected title change stops capture and clears the frame. Refresh and select the window again to resume. Pages and tabs with the same title can still change content. Keep private material out of a shared window. Watch with AI can share changed frames automatically up to 60 times per run. Enabling MCP lets trusted clients read the shared window and request actions through `OpenDive.exe mcp`. Pairing temporarily writes a token in the user cache under `OpenDive/session.json`. Disconnect to revoke it. Wake-word dictation in Live requires “OpenDive” before each command.
+In **Live**, start a selected window stream at 1–5 FPS. A detected title change stops capture and clears the frame. Refresh and select the window again to resume. Pages and tabs with the same title can still change content. Keep private material out of a shared window. Watch with AI can share changed frames automatically up to 60 times per run. Create a separate grant for each trusted MCP client. New console grants stay in memory. The legacy single-client pairing API uses the temporary cache file `OpenDive/session.json`. Wake-word dictation in Live requires “OpenDive” before each command.
 
 Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait for the listening state, speak, then review the transcript before submitting. Use **Settings** at the top right for spoken replies. Dictation and playback use the installed Windows desktop speech components through Windows PowerShell. They need an installed speech pack and appropriate audio devices. If the shortcut is taken, use the microphone button. Check desktop microphone permissions if listening fails.
 
@@ -104,6 +104,51 @@ Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait fo
 - Screenshots have no automatic redaction. Keep sensitive information out of view. Never ask the assistant to enter passwords or approve payments. Standard password edits are checked before typing. Custom fields and small visual changes may evade detection.
 - A live stream captures one selected window. Console vision captures on demand. Minimized, elevated, protected or GPU-rendered apps may be unavailable or produce incomplete images. Refresh and reselect after resizing. A posted message does not prove the target accepted it.
 - Model accuracy varies. Review Console actions and shared images carefully. OpenDive provides no general shell.
+
+## Model request limits
+
+Open **Settings → Model request limits** and apply the ceilings you want. Zero disables a ceiling. Voice, Console, Watch, MCP model tasks, retries and connection probes share the same counters, including requests to local model servers. A failed request or cancellation after reservation counts once. Local commands and local capture use no model requests. Counts estimate attempts at the OpenDive transport boundary. Provider pricing, caching, CLI behavior and quotas may differ.
+
+The rolling minute and session begin again when the application restarts. Restarting Watch leaves them unchanged. The daily counter rolls over at local midnight. OpenDive saves the date, daily total and configured limits in the user configuration folder under `OpenDive/usage.json`. The provider breakdown stays in memory. At a limit, keep using local controls, wait for the indicated rollover or deliberately reset the applicable count in Settings. A reset has no effect on provider billing.
+
+## MCP grants
+
+1. Start a window stream. In **Live → MCP clients**, enter a label and choose image access, action requests or both. Each grant can read its own task results. Image access alone cannot request input. Without image permission, action requests are limited to local commands. Drive and Background input still require desktop approval.
+2. Create a grant and copy the private value once. Configure the trusted client's server command as the full path to `OpenDive.exe`, with argument `mcp` and that client's environment variable `OPENDIVE_MCP_GRANT` set to the copied JSON. Keep the value out of logs and shared configuration. Clear the clipboard after setup.
+3. Check the window, mode, activity and expiry in Live. Labels are user supplied. The credential identifies a grant, so processes sharing a credential share its permissions. Use a dedicated credential per client. Revoke one grant or all grants in Live. A stream change, shutdown or 30-minute expiry ends access. A client's Stop cancels its grant and pending work. Desktop Stop ends all sessions.
+
+## Troubleshooting and bug reports
+
+Open **Settings → Troubleshooting → Preview local report**. Inspect the entire preview before choosing **Copy this report**. Nothing is uploaded. If the console cannot open, run `OpenDive.exe --diagnostics` for a local component check. An OS build of zero means the build was unavailable. Component presence alone cannot confirm microphone permission, speaker output or recognition quality.
+
+- For audio, reconnect the selected headset, refresh devices and try the input meter and playback test.
+- For capture, restore the window and reselect it. Try an ordinary Notepad window to isolate application-specific problems.
+- For a provider failure, check the local limits, model identifier and network before using Test connection. The probe consumes one attempt.
+
+### Bug report template
+
+- What did you expect and what happened?
+- Which steps reproduce it with a disposable document and synthetic input?
+- Does it happen offline? Does Stop work?
+- Optional reviewed report and coarse timing
+
+Leave out screenshots, private text, device names, paths, session links, tokens and credentials.
+
+## Portable updates and rollback
+
+**Settings → Portable updates** shows the installed version. Only the manual check contacts GitHub for release metadata. Stable is the default channel. Preview releases require explicit opt-in. This preview has no pinned publisher key. Release notes may be viewed, but package staging remains disabled until #15 establishes the trusted release source.
+
+After a trusted build becomes available, select **Download and verify**. OpenDive checks the publisher signature over the version and complete archive digest, then extracts the four expected files into a separate version folder under the current portable folder. It never starts a downloaded executable automatically. If the folder is read-only, keep using the original or move the portable copy to a writable location after quitting.
+
+Disable launch at sign-in before switching. Select **Stop all work and exit** and wait for the old process to close. Open the verified version manually. Both copies use the same per-user speed and island preferences. Keep the old folder. To roll back, stop all work, quit the new version and launch the previous executable. Re-enable sign-in only for the version you keep.
+
+For release maintainers, review and pin the Ed25519 public key in `updates.go` before enabling staging. Publish `OpenDive-Windows-x64.zip` and a raw 64-byte detached `.sig` beside it. The signed UTF-8 message consists of three LF-terminated lines containing `OpenDive Windows x64`, the exact tag (`vX.Y.Z` or `vX.Y.Z-preview.N`) and the lowercase hexadecimal SHA-256 digest of the ZIP. Keep signing keys outside the project. Verify damaged downloads, interrupted staging, read-only folders and rollback on a clean Windows account before distribution.
+
+## Console accessibility checks
+
+The automated Chromium suite checks keyboard page order, Settings focus restoration, a forced-colors preview at 390 CSS pixels, review cancellation and return to the command box. A manual Windows Narrator pass remains pending.
+
+For that pass, enable Narrator and a contrast theme, set browser zoom to 200%, and use Tab, Shift+Tab, Enter and Escape. Switch between Home, Live and Activity. Open and dismiss Settings from both Home and Live. Preview `click 250 750`, dismiss it, then review a synthetic pointer proposal. Confirm the action, window and location are spoken, identical polls stay quiet, and cancellation returns focus to Command. Record Windows build, browser version, observed announcements and any focus loss.
 
 ## Merge checks
 
