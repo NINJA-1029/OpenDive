@@ -39,7 +39,7 @@ func TestAudioHardware(t *testing.T) {
 				note("ready")
 			case "start":
 				onset = time.Now()
-			case "empty":
+			case "empty", "rejected", "uncertain":
 				onset = time.Time{}
 			case "final":
 				if q, ok := wakeCommand(text); ok {
