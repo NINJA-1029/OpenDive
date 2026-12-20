@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -43,5 +44,28 @@ func TestHoldAudioCancellation(t *testing.T) {
 	close(closed)
 	if audio, err := captureHold(context.Background(), closed); err != nil || audio != nil {
 		t.Fatal("captured after release")
+	}
+}
+
+func TestHeadsetChange(t *testing.T) {
+	for _, names := range [][]string{{"USB", "Internal"}, {"Internal", "USB"}} {
+		id, err := inputID(names, "USB")
+		if err != nil || names[id] != "USB" {
+			t.Fatal("lost headset", id, err)
+		}
+	}
+	for _, names := range [][]string{{"Internal"}, {"USB", "USB"}} {
+		if _, err := inputID(names, "USB"); !errors.Is(err, micMissing) {
+			t.Fatal("unsafe fallback", err)
+		}
+	}
+}
+
+func TestMissingRecognitionPack(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	_, err := voiceProcessWith(ctx, desktopRecognizer+endRecognizer, "", speechOptions{Language: "nonexistent-pack"})
+	if err == nil || !strings.Contains(err.Error(), "language pack") {
+		t.Fatal(err)
 	}
 }
