@@ -14,6 +14,9 @@ import (
 )
 
 type request struct {
+	AlwaysOnTop  bool     `json:"alwaysOnTop"`
+	RequireWake  bool     `json:"requireWake"`
+	LongPause    bool     `json:"longPause"`
 	Observe      bool     `json:"observe"`
 	Actions      bool     `json:"actions"`
 	Limits       ceilings `json:"limits"`
