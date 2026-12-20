@@ -98,7 +98,11 @@ func (v *conversation) send(e voiceEvent) {
 }
 
 func (s *service) startAssistant(r request) error {
-	if s.detached.Load() {
+	return s.startVoice(r, false)
+}
+
+func (s *service) startVoice(r request, tray bool) error {
+	if (!tray && s.detached.Load()) || s.locked.Load() {
 		return errors.New("reopen the console first")
 	}
 	p, err := spokenProvider(r)
@@ -119,7 +123,7 @@ func (s *service) startAssistant(r request) error {
 	if c.current != nil {
 		return errors.New("voice is already running")
 	}
-	if s.detached.Load() || s.ctx.Err() != nil {
+	if (!tray && s.detached.Load()) || s.locked.Load() || s.ctx.Err() != nil {
 		return errors.New("reopen the console first")
 	}
 	s.audio.halt()
@@ -134,6 +138,7 @@ func (s *service) startAssistant(r request) error {
 		v.providerKey = p.Key
 		v.answer = func(ctx context.Context, q, prior string) (string, error) { return voiceAnswer(ctx, p, q, prior) }
 	}
+	s.resumeHint.Store(false)
 	c.current = v
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
 	go c.run(v, conversationSpeech, playbackDone)

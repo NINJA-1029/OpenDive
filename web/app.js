@@ -1,6 +1,11 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
+// Live regions should announce transitions, not identical status polls.
+function announce(id, text) {
+  const node = $(id);
+  if (node.textContent !== text) node.textContent = text;
+}
 const target = $('window');
 const goal = $('prompt');
 const settings = $('preferences');
@@ -82,9 +87,9 @@ function voiceUI(state={}) {
   $('assistant').setAttribute('aria-pressed', String(active));
   $('voiceLabel').textContent = active ? 'Stop listening' : 'Start listening';
   $('float').hidden = !active;
-  $('greeting').textContent = active ? state.phase+'…' : 'How can I help?';
+  announce('greeting', active ? state.phase+'…' : 'How can I help?');
   $('voiceAnswer').hidden = !state.reply;
-  $('voiceAnswer').textContent = state.reply || '';
+  announce('voiceAnswer', state.reply || '');
   const vendor = state.vendor || (allowCloud ? provider.vendor : 'offline');
   const questions = vendor!=='offline';
   const cue = 'Say “OpenDive” for '+names[vendor]+' questions.';
@@ -159,7 +164,7 @@ function status(text, state='ready') {
     text = stopping ? 'Stop unconfirmed · Retrying…' : 'Checking microphone status…';
     state = 'error';
   }
-  $('status').textContent = text;
+  announce('status', text);
   document.body.dataset.state = state;
   document.body.classList.toggle('idle',text==='Ready' || text==='Stopped');
 }
@@ -320,7 +325,35 @@ function configureVendor() {
 $('vendor').onchange = configureVendor;
 $('model').oninput = () => { $('cloudVoice').checked = false; };
 $('endpoint').oninput = () => { $('cloudVoice').checked = false; $('secret').value = ''; };
+let traySettingsRequested = false, bindRequested = false;
+async function bindConsole() {
+  bindRequested = true;
+  document.title = 'OpenDive '+tag;
+  try {
+    await new Promise(resolve => setTimeout(resolve, 120));
+    if (!offline && !voiceChanging) await api('bind', {text:tag}, 4000);
+  } catch {
+    // A normal browser tab may not have its own Windows handle.
+  } finally {
+    if (!voiceChanging) document.title = 'OpenDive';
+  }
+}
+let trayPrefs = {closeToTray:false, startAtLogin:false};
+function syncTray(data) {
+  if (data.trayAvailable && !bindRequested) bindConsole();
+  $('traySettings').hidden = !data.trayAvailable;
+  trayPrefs = {closeToTray:!!data.closeToTray, startAtLogin:!!data.startAtLogin};
+  if (data.openSettings) traySettingsRequested = true;
+  if (data.locked) {
+    traySettingsRequested = false;
+    if (settings.open) settings.close();
+  }
+}
+
 $('settings').onclick = () => {
+  $('closeToTray').checked = trayPrefs.closeToTray;
+  $('startAtLogin').checked = trayPrefs.startAtLogin;
+  $('trayError').hidden = true;
   $('vendor').value = provider.vendor;
   $('speak').checked = speak;
   $('autoFloat').checked = autoFloat;
@@ -333,8 +366,31 @@ $('settings').onclick = () => {
 };
 $('cancel').onclick = () => settings.close();
 settings.onclose = () => { $('secret').value = ''; };
-$('prefs').onsubmit = e => {
+$('prefs').onsubmit = async e => {
   e.preventDefault();
+  if ($('saveSettings').disabled) return;
+  const pickWave = $('wav') === document.activeElement;
+  const closeToTray = $('closeToTray').checked;
+  const startAtLogin = $('startAtLogin').checked;
+  if (!$('traySettings').hidden &&
+      (closeToTray !== trayPrefs.closeToTray || startAtLogin !== trayPrefs.startAtLogin)) {
+    const version = generation;
+    $('saveSettings').disabled = true;
+    $('prefs').inert = true;
+    try {
+      await api('tray', {closeToTray, startAtLogin}, 5000);
+      trayPrefs = {closeToTray, startAtLogin};
+    } catch (error) {
+      $('traySettings').open = true;
+      $('trayError').hidden = false;
+      $('trayError').textContent = error.message;
+      return;
+    } finally {
+      $('prefs').inert = false;
+      $('saveSettings').disabled = false;
+    }
+    if (version !== generation || !settings.open) return;
+  }
   provider = {vendor:$('vendor').value, model:$('model').value.trim(),
     endpoint:$('endpoint').value.trim(), key:$('secret').value.trim()};
   speak = $('speak').checked;
@@ -348,6 +404,10 @@ $('prefs').onsubmit = e => {
   settings.close();
   resetCard();
   ready();
+  if (pickWave) {
+    page();
+    $('wavFile').click();
+  }
 };
 
 function choice(text, handler, primary=false) {
@@ -517,8 +577,8 @@ function disconnected(label='Connection lost') {
   page();
   document.body.classList.add('disconnected');
   document.body.dataset.voice = 'Unknown';
-  $('greeting').textContent = label;
-  $('voiceAnswer').textContent = '';
+  announce('greeting', label);
+  announce('voiceAnswer', '');
   $('voiceAnswer').hidden = $('float').hidden = true;
   $('voiceHintMain').textContent = 'Microphone and sharing status unknown. Press Esc to stop locally.';
   status();
@@ -544,6 +604,7 @@ async function poll() {
     if (capture.some(flag => typeof flag !== 'boolean') || (stopping && capture.some(Boolean)))
       throw new Error('Unconfirmed capture state');
     failures = 0;
+    syncTray(data);
     if (offline) {
       offline = false;
       document.body.classList.remove('disconnected');
@@ -559,7 +620,12 @@ async function poll() {
       cancelLocal();
       status('Review ended. Submit again to start a new review.');
     }
-    if (data.stopped && !capture.some(Boolean)) return cancelLocal(true);
+    if (data.stopped && !capture.some(Boolean)) {
+      cancelLocal(true);
+      // A suspended page can receive the lock stop and unlock hint together.
+      if (data.pulse) status(data.pulse);
+      return;
+    }
     studio.sync(data, version===generation);
     if (version!==generation) return;
     if (!voiceChanging) voiceUI(data.assistant);
@@ -573,6 +639,10 @@ async function poll() {
       updateControls();
     }
     if (data.pulse && !busy && !pending) status(data.pulse);
+    if (traySettingsRequested && !data.locked && !$('settings').disabled) {
+      traySettingsRequested = false;
+      if (!settings.open) $('settings').click();
+    }
     if (!busy && !pending && !settings.open) {
       if (data.transcript) {
         page();
@@ -607,7 +677,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && !polling) poll();
 });
 
-// Stop work when the app window closes. A reload reattaches during the grace period.
+// The service applies the tray preference on detach and handles reloads.
 window.addEventListener('pagehide', () => {
   fetch('/api/detach', {method:'POST', credentials:'omit', keepalive:true,
     headers:{'Content-Type':'application/json','X-OpenDive':token},body:'{}'}).catch(()=>{});

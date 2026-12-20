@@ -14,6 +14,8 @@ import (
 )
 
 type request struct {
+	CloseToTray  bool     `json:"closeToTray"`
+	StartAtLogin bool     `json:"startAtLogin"`
 	Cloud        bool     `json:"cloud"`
 	Context      string   `json:"context"`
 	FPS          int      `json:"fps"`
