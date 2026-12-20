@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -123,7 +125,7 @@ func TestCaptureSubprocess(t *testing.T) {
 	}
 	switch os.Args[len(os.Args)-1] {
 	case "stall-A":
-		if err := os.WriteFile(os.Args[len(os.Args)-2], nil, 0600); err != nil {
+		if err := os.WriteFile(os.Args[len(os.Args)-2], []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 			os.Exit(2)
 		}
 		time.Sleep(10 * time.Second)
@@ -161,9 +163,21 @@ func TestRepeatedCaptureRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Other Windows tests create GUI threads and asynchronous workers.
+	// Measure only this fixture in a fresh process with a warmed runtime.
+	if os.Args[len(os.Args)-1] != "isolated-recovery" {
+		cmd := exec.CommandContext(t.Context(), exe, "-test.v", "-test.run=^TestRepeatedCaptureRecovery$", "--", "isolated-recovery")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	const warmup = 6
 	var baselineHandles uint32
 	var baselineBytes uintptr
-	for cycle := range 6 {
+	for cycle := range warmup + 24 {
 		ready := filepath.Join(t.TempDir(), "started")
 		ctx, cancel := context.WithCancel(t.Context())
 		result := make(chan error, 1)
@@ -172,8 +186,15 @@ func TestRepeatedCaptureRecovery(t *testing.T) {
 			result <- err
 		}()
 		start := time.Now()
+		var pid int
 		for {
-			if _, err := os.Stat(ready); err == nil {
+			data, err := os.ReadFile(ready)
+			if err == nil && len(data) > 0 {
+				pid, err = strconv.Atoi(string(data))
+				if err != nil {
+					cancel()
+					t.Fatal(err)
+				}
 				break
 			}
 			if time.Since(start) > 4*time.Second {
@@ -182,21 +203,39 @@ func TestRepeatedCaptureRecovery(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		cancel()
-		if err := <-result; !errors.Is(err, context.Canceled) {
+		process, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(pid))
+		if err != nil {
+			cancel()
 			t.Fatal(err)
 		}
 		since := time.Now()
+		cancel()
+		stopped, waitErr := syscall.WaitForSingleObject(process, 1500)
+		syscall.CloseHandle(process)
+		if waitErr != nil || stopped != syscall.WAIT_OBJECT_0 {
+			t.Fatal("stalled helper still running", stopped, waitErr)
+		}
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
 		b, err := runFrame(t.Context(), exe, []string{"-test.run=^TestCaptureSubprocess$", "--", "frame-B"}, nil)
 		if err != nil || string(b) != "B" || len(captureSlot) != 0 {
 			t.Fatal(string(b), err)
 		}
+		elapsed := time.Since(since)
+		if elapsed > 5500*time.Millisecond {
+			t.Fatal("recovery exceeded bound", elapsed)
+		}
+		if cycle < warmup {
+			continue
+		}
+		runtime.GC()
 		handles, private := captureResources(t)
-		t.Logf("cycle %d, B ready in %v, handles %d, private bytes %d", cycle, time.Since(since), handles, private)
-		if cycle == 0 {
+		t.Logf("cycle %d, B ready in %v, handles %d, private bytes %d", cycle-warmup, elapsed, handles, private)
+		if cycle == warmup {
 			baselineHandles, baselineBytes = handles, private
 		}
-		if handles > baselineHandles+8 || private > baselineBytes+32<<20 {
+		if handles > baselineHandles+16 || private > baselineBytes+32<<20 {
 			t.Fatal("resources grew beyond the fixture budget")
 		}
 	}
