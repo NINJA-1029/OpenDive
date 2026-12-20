@@ -124,6 +124,7 @@ func (d *localDraft) edit(raw, key string) string {
 type longPauseKey struct{}
 
 type conversation struct {
+	screen      func(context.Context, string) string
 	requireWake bool
 	canDraft    func(voiceFocus) bool
 	ctx         context.Context
@@ -160,6 +161,9 @@ func (s *service) startVoice(r request, tray bool) error {
 	if (!tray && s.detached.Load()) || s.locked.Load() {
 		return errors.New("reopen the console first")
 	}
+	if !s.access.read().Mic {
+		return needAccess
+	}
 	p, err := spokenProvider(r)
 	if err != nil {
 		return err
@@ -190,12 +194,21 @@ func (s *service) startVoice(r request, tray bool) error {
 	say, playbackDone := newPlayback(ctx)
 	v := &conversation{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}), events: make(chan voiceEvent, 32),
-		requireWake: r.RequireWake, canDraft: supportedEditor, replyMode: r.Mode, focus: s.island.voiceFocus, act: voiceAction, say: say, settle: 350 * time.Millisecond,
+		screen: s.localScreen, requireWake: r.RequireWake, canDraft: supportedEditor, replyMode: r.Mode, focus: s.island.voiceFocus, act: s.permittedInput, say: say, settle: 350 * time.Millisecond,
 	}
 	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
 	if p.Vendor != "offline" {
+		if !s.access.sends(p, false) {
+			cancel()
+			return needAccess
+		}
 		v.providerKey = p.Key
-		v.answer = func(ctx context.Context, q, prior string) (string, error) { return voiceAnswer(ctx, p, q, prior) }
+		v.answer = func(ctx context.Context, q, prior string) (string, error) {
+			if !s.access.sends(p, false) {
+				return "", needAccess
+			}
+			return voiceAnswer(ctx, p, q, prior)
+		}
 	}
 	s.resumeHint.Store(false)
 	c.current = v
@@ -371,6 +384,9 @@ const privacyReply = "I skipped that for privacy."
 // A cue is valid for a single recognition result. Never treat ambient speech
 // as a follow-up just because an earlier turn was addressed to the model.
 func modelQuestion(raw string) string {
+	if screenIntent(raw) != "" {
+		return ""
+	}
 	q, addressed := wakeCommand(raw)
 	if !addressed || privateText(raw) {
 		return ""
@@ -385,6 +401,12 @@ func (v *conversation) respond(ctx context.Context, q, prior string, focus voice
 	return v.respondTurn(ctx, q, prior, focus, &voiceEvent{}, time.Time{})
 }
 func (v *conversation) respondTurn(ctx context.Context, q, prior string, focus voiceFocus, event *voiceEvent, blockedUntil time.Time) string {
+	if intent := screenIntent(q); intent != "" {
+		if v.screen == nil {
+			return "Screen access unavailable."
+		}
+		return v.screen(ctx, intent)
+	}
 	if privateTurn(v.providerKey, prior, q) {
 		return privacyReply
 	}
@@ -724,6 +746,9 @@ func (v *conversation) loop() string {
 			case "start", "partial", "final", "empty", "uncertain", "rejected":
 				if e.kind == "final" && normalizedSpeech(e.text) == "stop listening" {
 					return ""
+				}
+				if e.kind == "final" && normalizedSpeech(e.text) == "stop sharing" {
+					e.text = "OpenDive stop sharing"
 				}
 				if editing {
 					continue
