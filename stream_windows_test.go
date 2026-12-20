@@ -39,24 +39,24 @@ func testStreamLoss(t *testing.T, change string) {
 		t.Fatal(err)
 	}
 	defer winUI.NewProc("DestroyWindow").Call(h)
-	winUI.NewProc("UpdateWindow").Call(h)
+	// Give PrintWindow contrasting pixels even before the caption is painted.
+	const visibleBlackRect = 0x50000004 // WS_CHILD | WS_VISIBLE | SS_BLACKRECT
+	child, _, err := winUI.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(cls)), 0, visibleBlackRect, 12, 12, 80, 40, h, 0, 0, 0)
+	if child == 0 {
+		t.Fatal(err)
+	}
+	const redraw = 0x0585 // RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_ERASE | RDW_INVALIDATE
+	if ok, _, err := winUI.NewProc("RedrawWindow").Call(h, 0, 0, redraw); ok == 0 {
+		t.Fatal(err)
+	}
 	target, e := inspectWindow(h)
 	if e != nil {
-		t.Fatal(e)
-	}
-	var s windowStream
-	defer s.Stop()
-	fx := effects{capture: capture, windows: func() ([]Window, error) { return []Window{target.Window}, nil }}
-	if e = s.Start(t.Context(), fx, target.ID, 5); e != nil {
 		t.Fatal(e)
 	}
 	peek := winUI.NewProc("PeekMessageW")
 	dispatch := winUI.NewProc("DispatchMessageW")
 	var msg [8]uintptr
-	deadline := time.Now().Add(7 * time.Second)
-	var first int64
-	changed := false
-	for time.Now().Before(deadline) {
+	pump := func() {
 		for i := 0; i < 50; i++ {
 			ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&msg[0])), h, 0, 0, 1)
 			if ok == 0 {
@@ -64,6 +64,31 @@ func testStreamLoss(t *testing.T, change string) {
 			}
 			dispatch.Call(uintptr(unsafe.Pointer(&msg[0])))
 		}
+	}
+	// A visible HWND can still yield a blank frame on a newly started desktop.
+	// Wait only during fixture setup. Every live capture must succeed until
+	// the deliberate hide or rename, including the first worker capture.
+	readyBy := time.Now().Add(2 * time.Second)
+	for {
+		pump()
+		if _, err := renderWindow(t.Context(), target.ID); err == nil {
+			break
+		} else if time.Now().After(readyBy) {
+			t.Fatalf("test window never became capturable: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var s windowStream
+	defer s.Stop()
+	fx := effects{capture: capture, windows: func() ([]Window, error) { return []Window{target.Window}, nil }}
+	if e = s.Start(t.Context(), fx, target.ID, 5); e != nil {
+		t.Fatal(e)
+	}
+	deadline := time.Now().Add(7 * time.Second)
+	var first int64
+	changed := false
+	for time.Now().Before(deadline) {
+		pump()
 		info, data := s.Latest(0)
 		if !info.Active {
 			if !changed || info.Error == "" || data != nil {
