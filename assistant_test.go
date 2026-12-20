@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -292,5 +294,211 @@ func TestVoiceInputRequiresContinuousTarget(t *testing.T) {
 				t.Fatalf("action %q, reply %q", kind, reply)
 			}
 		})
+	}
+}
+
+func TestReplySegmentsAndQuiet(t *testing.T) {
+	first := strings.Repeat("世界", 150) + "。"
+	full := first + strings.Repeat("雨", 210) + "！"
+	part, rest := replySegment(full, false)
+	if part != first || part+rest != full {
+		t.Fatal("split a Unicode sentence")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type call struct {
+		text string
+		ctx  context.Context
+	}
+	audio := make(chan call, 4)
+	captions := make(chan string, 12)
+	v := conversation{ctx: ctx, events: make(chan voiceEvent, 16), settle: time.Millisecond,
+		publish: func(phase, text string) {
+			if phase == "Listening" && text != "" {
+				captions <- text
+			}
+		},
+		answer: func(context.Context, string, string) (string, error) { return full, nil },
+		say:    func(ctx context.Context, text string) error { audio <- call{text, ctx}; <-ctx.Done(); return ctx.Err() }}
+	go v.loop()
+	emit := func(text string) { v.send(voiceEvent{kind: "final", text: text}) }
+	emit("OpenDive tell a story")
+	a := awaitVoice(t, audio)
+	if !strings.Contains(a.text, "continue") {
+		t.Fatal(a.text)
+	}
+	emit("continue")
+	b := awaitVoice(t, audio)
+	if b.text != rest {
+		t.Fatal(b.text)
+	}
+	emit("quiet")
+	awaitVoice(t, b.ctx.Done())
+	if awaitVoice(t, captions) != full {
+		t.Fatal("missing caption")
+	}
+	emit("OpenDive another story")
+	if awaitVoice(t, captions) != full || len(audio) != 0 {
+		t.Fatal("quiet mode spoke")
+	}
+}
+
+func TestDraftCorrections(t *testing.T) {
+	var d localDraft
+	for _, s := range []string{"Bonjour", "wrong", "replace the last phrase with monde", "comma", "discarded", "scratch that", "literal insert draft", "new paragraph", "こんにちは", "my password is secret"} {
+		d.edit(s, "")
+	}
+	if got := strings.Join(d.phrases, ""); got != "Bonjour monde, insert draft\r\rこんにちは" {
+		t.Fatal(got)
+	}
+}
+
+func TestLocalDraftBinding(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := voiceFocus{1, 2, 3, 4, 5}
+	changes := make(chan string, 16)
+	actions := make(chan Action, 4)
+	v := conversation{ctx: ctx, events: make(chan voiceEvent, 32), focus: func() voiceFocus { return f },
+		canDraft: func(voiceFocus) bool { return true },
+		publish: func(phase, _ string) {
+			if phase != "Hearing" && phase != "Inserting" {
+				changes <- phase
+			}
+		},
+		act: func(_ context.Context, a Action, _ voiceFocus) error { actions <- a; return nil },
+		answer: func(context.Context, string, string) (string, error) {
+			t.Error("draft reached provider")
+			return "", nil
+		}}
+	go v.loop()
+	phrase := func(text string, origin voiceFocus) string {
+		v.events <- voiceEvent{kind: "start", focus: origin}
+		v.events <- voiceEvent{kind: "final", text: text, focus: origin}
+		return awaitVoice(t, changes)
+	}
+	for _, s := range []string{"OpenDive start draft", "OpenDive tell me a story", "scratch that", "Hello", "period"} {
+		if phase := phrase(s, f); phase != "Drafting" {
+			t.Fatal(phase)
+		}
+	}
+	phrase("insert draft", f)
+	if a := awaitVoice(t, actions); a.Kind != "type" || a.Text != "Hello." {
+		t.Fatal(a)
+	}
+	phrase("OpenDive start draft", f)
+	phrase("cancel", f)
+	phrase("OpenDive start draft", f)
+	phrase("secret", f)
+	other := f
+	other.control++
+	if phrase("insert draft", other) != "Listening" || len(actions) > 0 {
+		t.Fatal("focus change delivered draft")
+	}
+}
+
+func TestVoiceProviderDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{{401, "Access denied"}, {429, "quota"}, {404, "Model unavailable"}, {200, "Invalid model reply"}, {504, "timed out"}} {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Retry-After", "20")
+			w.WriteHeader(tc.status)
+			io.WriteString(w, "DO-NOT-EXPOSE")
+		}))
+		p := Provider{Vendor: "local", Model: "fixture", Endpoint: server.URL, Key: "DO-NOT-EXPOSE"}
+		_, err := voiceAnswer(t.Context(), p, "tell a joke", "")
+		server.Close()
+		issue := classifyProblem(err)
+		if !strings.Contains(issue.message, tc.want) || strings.Contains(issue.message, p.Key) || calls.Load() != 1 {
+			t.Fatal(tc.status, issue, calls.Load())
+		}
+		if tc.status == 429 && time.Until(issue.after) < 15*time.Second {
+			t.Fatal("ignored retry advice")
+		}
+		_, err = voiceAnswer(t.Context(), p, "tell a joke", "")
+		if !strings.Contains(classifyProblem(err).message, "offline") {
+			t.Fatal("expected offline", err)
+		}
+	}
+}
+
+func TestVoiceProviderRetryAndRecovery(t *testing.T) {
+	var calls, acts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(data), "image") || !strings.Contains(string(data), "describe clouds") {
+			t.Error("unexpected retry data")
+		}
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(503)
+		case 2:
+			io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"kind\":\"done\",\"text\":\"Water droplets.\"}"}}]}`)
+		case 3:
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(429)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	p := Provider{Vendor: "local", Endpoint: srv.URL, Model: "test"}
+	captions := make(chan string, 16)
+	v := conversation{ctx: ctx, events: make(chan voiceEvent, 16), replyMode: "captions", settle: time.Millisecond,
+		answer: func(c context.Context, q, prior string) (string, error) { return voiceAnswer(c, p, q, prior) },
+		act:    func(context.Context, Action, voiceFocus) error { acts.Add(1); return nil },
+		publish: func(phase, text string) {
+			if phase == "Listening" && text != "" {
+				captions <- text
+			}
+		}}
+	done := make(chan string, 1)
+	go func() { done <- v.loop() }()
+	ask := func(text string) string {
+		v.send(voiceEvent{kind: "final", text: text})
+		return awaitVoice(t, captions)
+	}
+	if !strings.Contains(ask("OpenDive describe clouds"), "retry") || calls.Load() != 1 {
+		t.Fatal("missing manual retry")
+	}
+	if got := ask("retry"); got != "Water droplets." {
+		t.Fatal(got)
+	}
+	if !strings.Contains(ask("OpenDive describe clouds"), "quota") {
+		t.Fatal("quota not reported")
+	}
+	if !strings.Contains(ask("retry"), "Wait") {
+		t.Fatal("retry before allowed")
+	}
+	ask("open calculator")
+	if !strings.Contains(ask("retry"), "No current") || calls.Load() != 3 || acts.Load() != 1 {
+		t.Fatal("stale retry", calls.Load(), acts.Load())
+	}
+	cancel()
+	awaitVoice(t, done)
+}
+
+func TestVoicePlaybackUnavailable(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	heard := make(chan string, 1)
+	v := conversation{ctx: ctx, events: make(chan voiceEvent, 8), settle: time.Millisecond,
+		answer: func(context.Context, string, string) (string, error) { return "Readable.", nil },
+		say:    func(context.Context, string) error { return errors.New("device missing") },
+		publish: func(phase, text string) {
+			if phase == "Listening" && text != "" {
+				heard <- text
+			}
+		}}
+	go v.loop()
+	v.send(voiceEvent{kind: "final", text: "OpenDive hello there"})
+	if got := awaitVoice(t, heard); got != "Playback unavailable. Readable." {
+		t.Fatal(got)
 	}
 }
