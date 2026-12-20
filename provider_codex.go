@@ -134,6 +134,9 @@ func codexPlanner(parent context.Context, model string, task, jpeg []byte) (Acti
 	if err != nil {
 		return Action{}, err
 	}
+	if err := usage.reserve(parent, "codex", len(jpeg) > 0); err != nil {
+		return Action{}, err
+	}
 	ctx, cancel := context.WithTimeout(parent, 88*time.Second)
 	defer cancel()
 	args := codexArgs(model)
