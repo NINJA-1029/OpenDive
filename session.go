@@ -14,28 +14,29 @@ import (
 )
 
 type request struct {
-	AlwaysOnTop  bool     `json:"alwaysOnTop"`
-	RequireWake  bool     `json:"requireWake"`
-	LongPause    bool     `json:"longPause"`
-	Observe      bool     `json:"observe"`
-	Actions      bool     `json:"actions"`
-	Limits       ceilings `json:"limits"`
-	AutoFloat    bool     `json:"autoFloat"`
-	CloseToTray  bool     `json:"closeToTray"`
-	StartAtLogin bool     `json:"startAtLogin"`
-	Cloud        bool     `json:"cloud"`
-	Context      string   `json:"context"`
-	FPS          int      `json:"fps"`
-	After        uint64   `json:"after"`
-	Enabled      bool     `json:"enabled"`
-	Speed        string   `json:"speed"`
-	Instructions string   `json:"instructions"`
-	ID           string   `json:"id"`
-	Mode         string   `json:"mode"`
-	Goal         string   `json:"goal"`
-	Provider     Provider `json:"provider"`
-	Ticket       string   `json:"ticket"`
-	Text         string   `json:"text"`
+	Access       *permissions `json:"access"`
+	AlwaysOnTop  bool         `json:"alwaysOnTop"`
+	RequireWake  bool         `json:"requireWake"`
+	LongPause    bool         `json:"longPause"`
+	Observe      bool         `json:"observe"`
+	Actions      bool         `json:"actions"`
+	Limits       ceilings     `json:"limits"`
+	AutoFloat    bool         `json:"autoFloat"`
+	CloseToTray  bool         `json:"closeToTray"`
+	StartAtLogin bool         `json:"startAtLogin"`
+	Cloud        bool         `json:"cloud"`
+	Context      string       `json:"context"`
+	FPS          int          `json:"fps"`
+	After        uint64       `json:"after"`
+	Enabled      bool         `json:"enabled"`
+	Speed        string       `json:"speed"`
+	Instructions string       `json:"instructions"`
+	ID           string       `json:"id"`
+	Mode         string       `json:"mode"`
+	Goal         string       `json:"goal"`
+	Provider     Provider     `json:"provider"`
+	Ticket       string       `json:"ticket"`
+	Text         string       `json:"text"`
 }
 
 type marker struct {
