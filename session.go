@@ -14,6 +14,7 @@ import (
 )
 
 type request struct {
+	AutoFloat    bool     `json:"autoFloat"`
 	CloseToTray  bool     `json:"closeToTray"`
 	StartAtLogin bool     `json:"startAtLogin"`
 	Cloud        bool     `json:"cloud"`

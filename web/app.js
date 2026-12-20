@@ -58,13 +58,14 @@ const token = location.hash.slice(1) || sessionStorage.getItem('session') || '';
 sessionStorage.setItem('session',token);
 history.replaceState(null,'',location.pathname);
 
-async function api(route, body={}, timeout=90000) {
+async function api(route, body={}, timeout=90000, signal) {
   let response;
   try {
+    const deadline = AbortSignal.timeout(timeout);
     response = await fetch('/api/'+route, {
       method:'POST', cache:'no-store', credentials:'omit', redirect:'error',
       headers:{'Content-Type':'application/json','X-OpenDive':token},
-      body:JSON.stringify(body), signal:AbortSignal.timeout(timeout)
+      body:JSON.stringify(body), signal:signal ? AbortSignal.any([signal,deadline]) : deadline
     });
   } catch {
     throw new Error('Cannot reach OpenDive. Reopen the app if the problem persists.');
@@ -276,12 +277,12 @@ $('pick').onclick = () => {
 let refreshID = 0;
 async function refresh() {
   const id = ++refreshID;
-  const previous = target.value;
   $('refresh').disabled = true;
   $('rescan').disabled = true;
   try {
     const {windows} = await api('windows');
     if (id!==refreshID || busy || pending || offline || voiceActive) return;
+    const previous = target.value;
     target.replaceChildren(new Option('Choose a window',''));
     for (const win of windows || []) {
       target.add(new Option(win.title+' · '+win.app,win.id));
@@ -302,11 +303,11 @@ goal.onkeydown = e => {
   }
 };
 
-function configureVendor() {
+function configureVendor(restore = false) {
   const vendor = $('vendor').value;
   const local = vendor === 'local';
   const remote = vendor !== 'offline';
-  const current = vendor === provider.vendor;
+  const current = restore && vendor === provider.vendor;
   $('online').hidden = !remote;
   $('cloudGroup').hidden = !remote;
   $('cloudVoice').checked = current && allowCloud;
@@ -320,11 +321,47 @@ function configureVendor() {
   $('secret').required = remote && !local && vendor!=='codex';
   $('model').value = current ? provider.model : models[vendor];
   $('secret').value = current ? provider.key : '';
-  $('endpoint').value = local ? (provider.endpoint || 'http://127.0.0.1:11434/v1') : '';
+  $('endpoint').value = local ? (current && provider.endpoint || 'http://127.0.0.1:11434/v1') : '';
 }
-$('vendor').onchange = configureVendor;
-$('model').oninput = () => { $('cloudVoice').checked = false; };
-$('endpoint').oninput = () => { $('cloudVoice').checked = false; $('secret').value = ''; };
+function draftProvider() {
+  return {vendor:$('vendor').value, model:$('model').value.trim(),
+    endpoint:$('endpoint').value.trim(), key:$('secret').value.trim()};
+}
+let connectionCheck;
+function invalidateCheck() {
+  connectionCheck?.abort();
+  connectionCheck = null;
+  $('testProvider').disabled = false;
+  announce('connectionFeedback','');
+}
+$('vendor').onchange = () => {
+  invalidateCheck();
+  configureVendor();
+};
+for (const id of ['model','endpoint','secret']) {
+  $(id).oninput = () => {
+    invalidateCheck();
+    $('cloudVoice').checked = false;
+    if (id==='endpoint') $('secret').value = '';
+  };
+}
+$('testProvider').onclick = async () => {
+  for (const id of ['model','endpoint','secret']) if (!$(id).reportValidity()) return;
+  const check = connectionCheck = new AbortController();
+  $('testProvider').disabled = true;
+  announce('connectionFeedback','Checking connection…');
+  try {
+    await api('testProvider',{provider:draftProvider()},25000,check.signal);
+    if (!check.signal.aborted) announce('connectionFeedback','Connection verified.');
+  } catch (error) {
+    if (!check.signal.aborted) announce('connectionFeedback',error.message);
+  } finally {
+    if (connectionCheck===check) {
+      connectionCheck = null;
+      $('testProvider').disabled = false;
+    }
+  }
+};
 let traySettingsRequested = false, bindRequested = false;
 async function bindConsole() {
   bindRequested = true;
@@ -350,54 +387,96 @@ function syncTray(data) {
   }
 }
 
-$('settings').onclick = () => {
+let preferenceWarning = '';
+function populateSettings() {
   $('closeToTray').checked = trayPrefs.closeToTray;
   $('startAtLogin').checked = trayPrefs.startAtLogin;
-  $('trayError').hidden = true;
   $('vendor').value = provider.vendor;
   $('speak').checked = speak;
   $('autoFloat').checked = autoFloat;
   $('whisper').value = whisper;
   $('speed').value = custom.speed;
   $('instructions').value = custom.instructions;
-  configureVendor();
+  configureVendor(true);
+  announce('settingsFeedback',preferenceWarning);
+}
+$('settings').onclick = () => {
+  populateSettings();
   for (const section of settings.querySelectorAll('details')) section.open=false;
   settings.showModal();
 };
 $('cancel').onclick = () => settings.close();
-settings.onclose = () => { $('secret').value = ''; };
+settings.onclose = () => {
+  invalidateCheck();
+  $('secret').value = '';
+  $('instructions').value = '';
+};
+function lockPreferences(locked) {
+  $('saveSettings').disabled = locked;
+  $('prefs').inert = locked;
+}
+$('resetPreferences').onclick = async () => {
+  invalidateCheck();
+  lockPreferences(true);
+  try {
+    await api('resetPreferences',{},5000);
+    preferenceWarning = '';
+    provider = {vendor:'offline',model:'',endpoint:'',key:''};
+    custom = {speed:'balanced',instructions:''};
+    speak = allowCloud = false;
+    autoFloat = true;
+    whisper = $('whisper').defaultValue;
+    populateSettings();
+    if (!offline && !voiceActive) {
+      voiceUI();
+      updateControls();
+    }
+    announce('settingsFeedback','Preferences reset.');
+  } catch (error) {
+    announce('settingsFeedback',error.message);
+  } finally {
+    lockPreferences(false);
+  }
+};
 $('prefs').onsubmit = async e => {
   e.preventDefault();
   if ($('saveSettings').disabled) return;
+  invalidateCheck();
   const pickWave = $('wav') === document.activeElement;
   const closeToTray = $('closeToTray').checked;
   const startAtLogin = $('startAtLogin').checked;
-  if (!$('traySettings').hidden &&
-      (closeToTray !== trayPrefs.closeToTray || startAtLogin !== trayPrefs.startAtLogin)) {
+  const saveTray = !$('traySettings').hidden &&
+    (closeToTray !== trayPrefs.closeToTray || startAtLogin !== trayPrefs.startAtLogin);
+  const speed = $('speed').value;
+  const minimize = $('autoFloat').checked;
+  const saveLocal = speed!==custom.speed || minimize!==autoFloat;
+  if (saveTray || saveLocal) {
     const version = generation;
-    $('saveSettings').disabled = true;
-    $('prefs').inert = true;
+    lockPreferences(true);
     try {
-      await api('tray', {closeToTray, startAtLogin}, 5000);
-      trayPrefs = {closeToTray, startAtLogin};
+      if (saveLocal) {
+        await api('savePreferences', {speed,autoFloat:minimize}, 5000);
+        custom.speed = speed;
+        autoFloat = minimize;
+        preferenceWarning = '';
+      }
+      if (saveTray && version===generation && settings.open) {
+        await api('tray', {closeToTray,startAtLogin}, 5000);
+        trayPrefs = {closeToTray,startAtLogin};
+      }
     } catch (error) {
-      $('traySettings').open = true;
-      $('trayError').hidden = false;
-      $('trayError').textContent = error.message;
+      announce('settingsFeedback',error.message);
       return;
     } finally {
-      $('prefs').inert = false;
-      $('saveSettings').disabled = false;
+      lockPreferences(false);
     }
     if (version !== generation || !settings.open) return;
   }
-  provider = {vendor:$('vendor').value, model:$('model').value.trim(),
-    endpoint:$('endpoint').value.trim(), key:$('secret').value.trim()};
+  provider = draftProvider();
   speak = $('speak').checked;
   whisper = $('whisper').value.trim();
-  custom = {instructions:$('instructions').value.trim(),speed:$('speed').value};
+  custom.instructions = $('instructions').value.trim();
   studio.controls();
-  autoFloat = $('autoFloat').checked;
   allowCloud = !$('cloudGroup').hidden && $('cloudVoice').checked;
   voiceUI();
   updateControls();
@@ -669,8 +748,15 @@ async function poll() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   disconnected('Connecting…');
+  try {
+    const saved = await api('preferences',{},3000);
+    if (['balanced','fast','deliberate'].includes(saved.speed)) custom.speed = saved.speed;
+    if (typeof saved.autoFloat === 'boolean') autoFloat = saved.autoFloat;
+  } catch {
+    preferenceWarning = 'Saved preferences unavailable. Using defaults for this session.';
+  }
   poll();
 });
 document.addEventListener('visibilitychange', () => {

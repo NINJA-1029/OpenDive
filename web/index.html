@@ -209,11 +209,14 @@
         <p id="localHint" hidden>A local server may forward your text and recent context.</p>
         <p id="codexHint" hidden>Uses the signed-in codex.exe on your PATH. Leave model ID blank to use its default. Images are temporarily written to disk.</p>
         <label id="keyField"><span id="keyLabel">API key</span><input type="password" id="secret" autocomplete="off" spellcheck="false"></label>
+        <button type="button" id="testProvider" aria-describedby="testHint">Test connection</button>
+        <p id="testHint">Sends a sample question only. No screen or history. Provider fees may apply.</p>
+        <p id="connectionFeedback" role="status"></p>
         <div id="cloudGroup">
           <label class="check"><input type="checkbox" id="cloudVoice">Use this provider for spoken questions</label>
           <p>Say “OpenDive” before each question. The provider receives your question and recent context as text. Anyone nearby can use this cue. Filtering can miss private details.</p>
         </div>
-        <p>Keys stay in memory for this session. Examine screenshots before sharing. With live sharing on, changed frames may be sent automatically. Provider fees may apply.</p>
+        <p>Review screenshots before sharing. Live can send changed frames automatically.</p>
       </div>
       <p id="offlineHint">Try “open Calculator” or “scroll down”. No API key needed.</p>
       <details id="voiceSettings">
@@ -229,7 +232,6 @@
         <p>Active voice and its model connection continue. Screen sharing stops. Use the tray to pause or quit.</p>
         <label class="check"><input type="checkbox" id="startAtLogin">Start in the tray at sign-in with the microphone off</label>
         <p>Locking Windows stops capture. After unlocking, choose Listen in the tray for offline commands.</p>
-        <p id="trayError" role="alert" hidden></p>
       </details>
       <details id="personalize">
         <summary>Instructions &amp; action speed</summary>
@@ -247,7 +249,12 @@
         <p>Choose a WAV file to send to the Whisper server on this PC.</p>
         <button type="button" id="wav" data-icon="file">Save and choose WAV</button>
       </details>
-      <button id="saveSettings" class="primary" type="submit">Save settings</button>
+      <p id="saveHint">OpenDive remembers speed and island behavior. Keys and voice consent last for this session only. Reset clears the AI connection and leaves Windows tray settings unchanged.</p>
+      <p id="settingsFeedback" role="status"></p>
+      <div class="row prefsActions">
+        <button type="button" id="resetPreferences" title="Reset saved preferences and clear this session’s AI connection. Windows tray settings stay unchanged.">Reset preferences</button>
+        <button id="saveSettings" class="primary" type="submit">Save settings</button>
+      </div>
     </form>
   </dialog>
 </body>

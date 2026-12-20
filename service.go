@@ -123,6 +123,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	probeCancel   context.CancelFunc // protected by startMu
 	trayAvailable atomic.Bool
 	closeToTray   atomic.Bool
 	startAtLogin  atomic.Bool
@@ -163,6 +164,9 @@ func (s *service) stop(key bool) <-chan struct{} {
 // Reject starts already queued while this stop was in progress.
 func (s *service) stopLocked(key bool) <-chan struct{} {
 	defer s.stopEpoch.Add(1)
+	if s.probeCancel != nil {
+		s.probeCancel()
+	}
 	done := s.assistant.stop()
 	active := done != nil || s.stream.Status().Active
 	s.endStream()
@@ -226,7 +230,7 @@ func (s *service) status() any {
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
 	// Take a consistent snapshot across starts, shutdown and controller renewals.
 	switch op {
-	case "status", "detach", "quit", "tray":
+	case "status", "detach", "quit", "tray", "preferences", "savePreferences", "resetPreferences":
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
 	case "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
@@ -257,6 +261,16 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		}
 	}
 	switch op {
+	case "preferences", "savePreferences", "resetPreferences":
+		if op != "preferences" && (s.detached.Load() || s.expired(time.Now())) {
+			return nil, errors.New("reopen the console to change preferences")
+		}
+		if op == "resetPreferences" && s.probeCancel != nil {
+			s.probeCancel()
+		}
+		return managePreferences(op, savedPreferences{Speed: r.Speed, AutoFloat: r.AutoFloat})
+	case "testProvider":
+		return s.testProvider(ctx, r.Provider)
 	case "bind":
 		_ = s.island.bind(r.Text)
 	case "tray":
@@ -299,6 +313,9 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 			s.resident.Store(true)
 			s.stopEpoch.Add(1)
 			// Only continuous voice can outlive a deliberate console close.
+			if s.probeCancel != nil {
+				s.probeCancel()
+			}
 			s.endStream()
 			s.hands.stop()
 			s.dismiss(false)
