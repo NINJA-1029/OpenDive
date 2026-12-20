@@ -78,6 +78,46 @@ def check_settings(page):
     page.locator("#cancel").press("Enter")
     print("PASS session wake, pause and always-on-top controls")
 
+    # Simulate the Windows-only monitor metadata. The real dialog must never
+    # enable a new output or submit on Cancel.
+    saved = []
+    def status_with_access(route):
+        response = route.fetch()
+        data = response.json()
+        data.update(access={}, paused=False)
+        route.fulfill(response=response, json=data)
+
+    def record_grant(route):
+        saved.append(route.request.post_data_json["access"])
+        route.fulfill(json={})
+
+    monitors = [dict(ID="left", X=-1920, Y=0, W=1920, H=1080, DPI=96),
+                dict(ID="right", X=0, Y=0, W=1080, H=1920, DPI=144)]
+    page.route("**/api/status", status_with_access)
+    page.route("**/api/scope", lambda route: route.fulfill(json=dict(access={}, displays=monitors)))
+    page.route("**/api/access", record_grant)
+    try:
+        expect(page.locator("#quickAccess")).to_be_visible()
+        page.locator("#quickAccess").press("Enter")
+        expect(page.locator("#wholeDesktop")).not_to_be_checked()
+        page.locator("#wholeDesktop").check()
+        page.locator("#accessCancel").press("Enter")
+        assert not saved
+        expect(page.locator("#quickAccess")).to_be_visible()
+        page.locator("#quickAccess").press("Enter")
+        page.locator("#wholeDesktop").check()
+        page.locator("#outputs input").last.uncheck()
+        expect(page.locator("#wholeDesktop")).not_to_be_checked()
+        page.fill("#extraMask", "10, 20, 40, 50")
+        page.locator("#accessForm button[type=submit]").press("Enter")
+        expect(page.locator("#accessPanel")).to_be_hidden()
+        assert saved[0]["Displays"] == ["left"] and saved[0]["Mask"] == [10, 20, 40, 50]
+        assert not any(saved[0][k] for k in ("Mic", "Input", "Window", "MCP", "Text", "Pixels"))
+    finally:
+        for route in ("status", "scope", "access"):
+            page.unroute("**/api/" + route)
+    print("PASS access cancellation, display exclusions and separate permissions")
+
     # Inspect only synthetic values. A release check must require a button
     # press, and notes returned by GitHub remain plain text.
     checks = []
