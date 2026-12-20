@@ -82,3 +82,41 @@ func TestIslandDragFromNegativeDesktop(t *testing.T) {
 		}
 	}
 }
+
+func TestBarSessionAndStopBoundary(t *testing.T) {
+	for id, want := range map[uintptr]string{islandPinID: "pin", islandHideID: "hide", islandTypeID: "type"} {
+		if islandKey(id) != want {
+			t.Fatalf("unexpected shortcut for %s", want)
+		}
+	}
+	s := trayFixture(t)
+	opts := request{AlwaysOnTop: true, RequireWake: true, LongPause: true, Mode: "captions"}
+	if _, err := s.dispatch(t.Context(), "barOptions", opts); err != nil {
+		t.Fatal(err)
+	}
+	if !s.pinned.Load() || !s.barWake || !s.barPause || s.barMode != "captions" {
+		t.Fatal("missing bar options")
+	}
+	if s.assistant.status().Active || s.stream.Status().Active {
+		t.Fatal("pinning started capture")
+	}
+	epoch := s.stopEpoch.Load()
+	result := make(chan string, 1)
+	e := voiceEvent{kind: "typed", text: "help"}
+	s.barEvent(e, epoch, result)
+	if got := awaitVoice(t, result); got != voiceCapabilityHelp() || s.assistant.status().Active {
+		t.Fatal("muted turn was not local")
+	}
+	s.stop(true)
+	s.barEvent(e, epoch, result)
+	if s.barCancel != nil {
+		t.Fatal("pre-Stop turn restarted")
+	}
+	if barTargetAlive(voiceFocus{}) {
+		t.Fatal("accepted missing target")
+	}
+	s.locked.Store(true)
+	if _, err := s.dispatch(t.Context(), "barOptions", request{}); err == nil || !s.pinned.Load() {
+		t.Fatal("changed settings while locked")
+	}
+}
