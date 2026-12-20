@@ -71,6 +71,9 @@ async function api(route, body={}, timeout=90000, signal) {
     throw new Error('Cannot reach OpenDive. Reopen the app if the problem persists.');
   }
   const data = await response.json();
+  if (data.error?.startsWith('Open Access') && route!=='scope' && !['frame','status'].includes(route)) {
+    openAccess().catch(()=>{});
+  }
   if (!response.ok || data.error) throw new Error(data.error || 'Request failed.');
   return data;
 }
@@ -388,7 +391,7 @@ function syncTray(data) {
     alwaysOnTop = data.alwaysOnTop;
     $('alwaysOnTop').checked = alwaysOnTop;
   }
-  if (data.trayAvailable && !bindRequested) bindConsole();
+  if ((data.trayAvailable || data.access) && !bindRequested) bindConsole();
   $('traySettings').hidden = !data.trayAvailable;
   trayPrefs = {closeToTray:!!data.closeToTray, startAtLogin:!!data.startAtLogin};
   if (data.openSettings) traySettingsRequested = true;
@@ -502,6 +505,9 @@ $('prefs').onsubmit = async e => {
       lockPreferences(false);
     }
     if (version !== generation || !settings.open) return;
+  }
+  if (granted && (granted.Text || granted.Pixels) && JSON.stringify(provider)!==JSON.stringify(draftProvider())) {
+    try {await api('access',{});} catch(e) {announce('settingsFeedback',e.message);return;}
   }
   provider = draftProvider();
   requireWake = $('requireWake').checked;
@@ -721,6 +727,15 @@ async function poll() {
     if (capture.some(flag => typeof flag !== 'boolean') || (stopping && capture.some(Boolean)))
       throw new Error('Unconfirmed capture state');
     failures = 0;
+    granted = data.access;
+    if (!data.assistant.active) offeredScreenAccess=false;
+    if (granted && !offeredScreenAccess && !granted.Displays?.length &&
+        data.assistant.reply?.startsWith('Screen unavailable.') && !settings.open) {
+      offeredScreenAccess=true;
+      openAccess().catch(()=>{});
+    }
+    $('quickAccess').textContent=data.paused?'Access paused':'Access';
+    $('quickAccess').hidden = $('manageAccess').hidden = !granted;
     syncTray(data);
     if (offline) {
       offline = false;
@@ -760,7 +775,7 @@ async function poll() {
       traySettingsRequested = false;
       if (!settings.open) $('settings').click();
     }
-    if (!busy && !pending && !settings.open) {
+    if (!busy && !pending && !settings.open && !accessPanel.open) {
       if (data.transcript) {
         page();
         resetCard();
@@ -925,4 +940,68 @@ $('exitForUpdate').onclick = async () => {
     await api('quit',{},6000);
     window.close();
   } catch { announce('releaseStatus','Confirm OpenDive has exited before opening the new version.'); }
+};
+
+const accessPanel = $('accessPanel'), accessForm = $('accessForm');
+let granted, offeredScreenAccess = false;
+async function openAccess() {
+  if (accessPanel.open) return;
+  if (!bindRequested && !document.hidden) await bindConsole();
+  const current = await api('scope');
+  if (accessPanel.open) return;
+  for (const box of accessForm.querySelectorAll('input[type=checkbox]')) box.checked = !!current.access[box.name];
+  $('extraMask').value=(current.access.Mask || []).join(', ');
+  $('privateApps').value=current.access.Private || '';
+  const outputs = $('outputs');
+  outputs.replaceChildren();
+  for (const [idx,d] of (current.displays || []).entries()) {
+    const label = document.createElement('label'), box = document.createElement('input');
+    label.className='check';
+    box.type='checkbox';
+    box.value=d.ID;
+    box.checked=current.access.Displays?.includes(d.ID) || false;
+    label.append(box,'Display '+(idx+1)+' · '+d.W+'×'+d.H+' at ('+d.X+', '+d.Y+') · '+Math.round(d.DPI*100/96)+'%');
+    outputs.append(label);
+  }
+  const boxes=[...outputs.querySelectorAll('input')];
+  $('wholeDesktop').checked=!!boxes.length && boxes.every(b=>b.checked);
+  $('wholeDesktop').onchange=()=>boxes.forEach(b=>b.checked=$('wholeDesktop').checked);
+  outputs.onchange=()=>$('wholeDesktop').checked=boxes.every(b=>b.checked);
+  $('accessDest').textContent = provider.vendor==='offline' ? 'No model configured' :
+    [names[provider.vendor],provider.model,provider.endpoint].filter(Boolean).join(' · ');
+  announce('accessResult',current.paused?'Paused. Review your choices before resuming.':'');
+  accessPanel.showModal();
+}
+for (const id of ['manageAccess','quickAccess']) $(id).onclick = () => openAccess().catch(e=>status(e.message,'error'));
+$('accessCancel').onclick = () => accessPanel.close();
+async function changeAccess(clear) {
+  try {
+    const access = {};
+    if (!clear) {
+      for (const box of accessForm.querySelectorAll('input[name]')) access[box.name] = box.checked;
+      const mask=$('extraMask').value.trim();
+      if (mask && !/^\d{1,3}(?:\s*,\s*\d{1,3}){3}$/.test(mask)) throw new Error('Enter four percentages separated by commas.');
+      access.Mask=mask ? mask.split(',').map(Number) : [];
+      access.Private=$('privateApps').value;
+      access.Displays=[...$('outputs').querySelectorAll(':checked')].map(b=>b.value);
+    }
+    await api('access',{access,provider:access.Text?provider:{vendor:'offline'}});
+    if (!access.Window) {
+      target.replaceChildren(new Option('Choose a window',''));
+      studio.windows([]);
+    }
+    if (access.Window && !voiceActive) refresh();
+    accessPanel.close();
+    status('Access updated. Start the task when ready.');
+  } catch(e) { announce('accessResult',e.message); }
+}
+accessForm.onsubmit = e => {
+  e.preventDefault();
+  if (e.isTrusted && e.submitter === document.activeElement) changeAccess(false);
+};
+$('accessClear').onclick = () => changeAccess(true);
+
+$('snapshot').onclick=async()=>{
+  try {announce('accessResult',(await api('snapshot')).text);}
+  catch(e){announce('accessResult',e.message);}
 };
