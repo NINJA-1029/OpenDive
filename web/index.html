@@ -45,7 +45,7 @@
           </button>
           <button id="float" type="button" hidden data-icon="compact" aria-label="Minimize to island" title="Minimize to island"></button>
         </div>
-        <h1 id="greeting">How can I help?</h1>
+        <h1 id="greeting" aria-live="polite">How can I help?</h1>
         <p id="voiceHintMain">Local commands run automatically. Anyone nearby can speak.</p>
         <p id="voiceAnswer" role="status" hidden></p>
       </div>
@@ -127,7 +127,7 @@
             <div class="row top"><h2>Live insight</h2><span id="responseTime" class="caption"></span></div>
             <p id="insight" aria-live="polite"></p>
           </div>
-          <p id="sharing" class="caption">Frames stay on this device until you enable sharing.</p>
+          <p id="sharing" role="status" class="caption">Frames stay on this device until you enable sharing.</p>
           <p id="liveError" role="alert" hidden></p>
         </div>
         <div class="liveOptions">
@@ -168,7 +168,7 @@
     </section>
     <section id="log" hidden>
       <div class="row top"><h1>Activity</h1><button id="clear" data-icon="trash">Clear history</button></div>
-      <p>Only this session. Closing the interface clears your history.</p>
+      <p>Only this session. Quitting OpenDive clears your history.</p>
       <ol id="entries"></ol>
     </section>
   </main>
@@ -176,7 +176,7 @@
     <div class="bar">
       <span class="led" aria-hidden="true"></span><span role="status" id="status">Connecting…</span>
       <button id="running" hidden aria-label="View live connections"></button>
-      <button id="stop" data-icon="stop" title="Stop all active work">Stop <kbd>Esc</kbd></button>
+      <button id="stop" aria-keyshortcuts="Escape" data-icon="stop" title="Stop all active work">Stop <kbd>Esc</kbd></button>
     </div>
   </footer>
   <input type="file" id="wavFile" accept=".wav,audio/wav" hidden>
@@ -209,11 +209,14 @@
         <p id="localHint" hidden>A local server may forward your text and recent context.</p>
         <p id="codexHint" hidden>Uses the signed-in codex.exe on your PATH. Leave model ID blank to use its default. Images are temporarily written to disk.</p>
         <label id="keyField"><span id="keyLabel">API key</span><input type="password" id="secret" autocomplete="off" spellcheck="false"></label>
+        <button type="button" id="testProvider" aria-describedby="testHint">Test connection</button>
+        <p id="testHint">Sends a sample question only. No screen or history. Provider fees may apply.</p>
+        <p id="connectionFeedback" role="status"></p>
         <div id="cloudGroup">
           <label class="check"><input type="checkbox" id="cloudVoice">Use this provider for spoken questions</label>
           <p>Say “OpenDive” before each question. The provider receives your question and recent context as text. Anyone nearby can use this cue. Filtering can miss private details.</p>
         </div>
-        <p>Keys stay in memory for this session. Examine screenshots before sharing. With live sharing on, changed frames may be sent automatically. Provider fees may apply.</p>
+        <p>Review screenshots before sharing. Live can send changed frames automatically.</p>
       </div>
       <p id="offlineHint">Try “open Calculator” or “scroll down”. No API key needed.</p>
       <details id="voiceSettings">
@@ -239,6 +242,13 @@
         <p>Voice commands run automatically, even in Preview. Say “OpenDive” before typing or asking a model. Anyone nearby can speak. Say “stop listening” or press Esc to stop.</p>
         <p>For one command, hold Ctrl + Alt + V or toggle dictation with Ctrl + Alt + Space.</p>
       </details>
+      <details id="traySettings" hidden>
+        <summary>Windows background settings</summary>
+        <label class="check"><input type="checkbox" id="closeToTray">Stay in the tray when I close the console</label>
+        <p>Active voice and its model connection continue. Screen sharing stops. Use the tray to pause or quit.</p>
+        <label class="check"><input type="checkbox" id="startAtLogin">Start in the tray at sign-in with the microphone off</label>
+        <p>Locking Windows stops capture. After unlocking, choose Listen in the tray for offline commands.</p>
+      </details>
       <details id="personalize">
         <summary>Instructions &amp; action speed</summary>
         <label>Instructions for your model<textarea id="instructions" rows="3" placeholder="Explain each step in plain English" maxlength="1200"></textarea></label>
@@ -255,7 +265,12 @@
         <p>Choose a WAV file to send to the Whisper server on this PC.</p>
         <button type="button" id="wav" data-icon="file">Save and choose WAV</button>
       </details>
-      <button class="primary" type="submit">Save settings</button>
+      <p id="saveHint">OpenDive remembers speed and island behavior. Keys and voice consent last for this session only. Reset clears the AI connection and leaves Windows tray settings unchanged.</p>
+      <p id="settingsFeedback" role="status"></p>
+      <div class="row prefsActions">
+        <button type="button" id="resetPreferences" title="Reset saved preferences and clear this session’s AI connection. Windows tray settings stay unchanged.">Reset preferences</button>
+        <button id="saveSettings" class="primary" type="submit">Save settings</button>
+      </div>
     </form>
   </dialog>
 </body>

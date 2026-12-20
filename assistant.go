@@ -150,7 +150,11 @@ func (v *conversation) send(e voiceEvent) {
 }
 
 func (s *service) startAssistant(r request) error {
-	if s.detached.Load() {
+	return s.startVoice(r, false)
+}
+
+func (s *service) startVoice(r request, tray bool) error {
+	if (!tray && s.detached.Load()) || s.locked.Load() {
 		return errors.New("reopen the console first")
 	}
 	p, err := spokenProvider(r)
@@ -171,7 +175,7 @@ func (s *service) startAssistant(r request) error {
 	if c.current != nil {
 		return errors.New("voice is already running")
 	}
-	if s.detached.Load() || s.ctx.Err() != nil {
+	if (!tray && s.detached.Load()) || s.locked.Load() || s.ctx.Err() != nil {
 		return errors.New("reopen the console first")
 	}
 	s.audio.halt()
@@ -186,6 +190,7 @@ func (s *service) startAssistant(r request) error {
 		v.providerKey = p.Key
 		v.answer = func(ctx context.Context, q, prior string) (string, error) { return voiceAnswer(ctx, p, q, prior) }
 	}
+	s.resumeHint.Store(false)
 	c.current = v
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
 	go c.run(v, conversationSpeech, playbackDone)
@@ -301,16 +306,6 @@ func voiceIntent(raw string) (Action, string, bool) {
 		text = "next tab"
 	case "go to the previous tab", "switch to the previous tab":
 		text = "previous tab"
-	case "turn it up", "volume up", "turn up the volume", "louder":
-		return Action{Kind: "media", Key: "louder"}, "Volume up.", true
-	case "turn it down", "volume down", "turn down the volume", "quieter":
-		return Action{Kind: "media", Key: "quieter"}, "Volume down.", true
-	case "play pause", "pause music", "resume music", "toggle playback":
-		return Action{Kind: "media", Key: "toggle"}, "Done.", true
-	case "next track", "next song":
-		return Action{Kind: "media", Key: "next"}, "Done.", true
-	case "previous track", "previous song":
-		return Action{Kind: "media", Key: "back"}, "Done.", true
 	case "time", "what time is it", "what is the time", "tell me the time":
 		return Action{}, time.Now().Format("It's 3:04 PM."), true
 	case "date", "what day is it", "what is the date", "what s the date", "today s date":
@@ -318,7 +313,7 @@ func voiceIntent(raw string) (Action, string, bool) {
 	case "hello", "hi", "hey", "hello opendive":
 		return Action{}, "I'm listening. How can I help?", true
 	case "help", "what can you do":
-		return Action{}, "Try opening Calculator or scrolling down. Say OpenDive before a question. Say stop listening to end the session.", true
+		return Action{}, voiceCapabilityHelp(), true
 	}
 	if !strings.HasPrefix(strings.ToLower(text), "type ") {
 		text = strings.TrimRight(text, "!?")
@@ -327,25 +322,40 @@ func voiceIntent(raw string) (Action, string, bool) {
 	if !known {
 		return Action{}, "", false
 	}
-	if validate(a, false) == nil {
-		switch a.Kind {
-		case "open":
-			switch a.Text {
-			case "notepad", "calculator", "paint", "clock":
-				return a, "Opened " + a.Text + ".", true
-			}
-		case "scroll":
-			return a, "Done.", true
-		case "type":
-			return a, "Typed in Notepad.", true
-		case "press":
-			switch a.Key {
-			case "ctrl+tab", "ctrl+shift+tab", "ctrl+t", "ctrl+=", "ctrl+-", "ctrl+0", "pagedown", "pageup":
-				return a, "Done.", true
-			}
-		}
+	reply, allowed := voiceCapability(a)
+	if !allowed {
+		return Action{}, reply, true
 	}
-	return Action{}, "That step needs the console.", true
+	return a, reply, true
+}
+
+var voiceSeparator = regexp.MustCompile(`(?i)\b(?:and\s+)?then\b`)
+
+// A sequence is local-only. Validate every step before performing any work.
+// Dictation keeps its entire literal payload, including the word "then".
+func voicePlan(raw string) ([]Action, string, bool) {
+	a, reply, known := voiceIntent(raw)
+	if a.Kind == "type" || !voiceSeparator.MatchString(raw) {
+		if a.Kind == "" {
+			return nil, reply, known
+		}
+		return []Action{a}, reply, true
+	}
+	const unsupported = "That sequence needs the console. Try two or three local commands."
+	parts := voiceSeparator.Split(raw, 4)
+	if len(parts) > 3 {
+		return nil, unsupported, true
+	}
+	steps := make([]Action, 0, len(parts))
+	for i, part := range parts {
+		step, _, ok := voiceIntent(strings.Trim(part, " ,.!?"))
+		// A launch can move focus asynchronously. Never follow it with input.
+		if !ok || step.Kind == "" || step.Kind == "type" || (step.Kind == "open" && i != len(parts)-1) {
+			return nil, unsupported, true
+		}
+		steps = append(steps, step)
+	}
+	return steps, "Done.", true
 }
 
 const modelErrorReply = "I couldn't get a reply. Check your model settings."
@@ -358,7 +368,7 @@ func modelQuestion(raw string) string {
 	if !addressed || privateText(raw) {
 		return ""
 	}
-	if _, _, local := voiceIntent(raw); local {
+	if _, _, local := voicePlan(raw); local {
 		return ""
 	}
 	return q
@@ -371,19 +381,36 @@ func (v *conversation) respondTurn(ctx context.Context, q, prior string, focus v
 	if privateTurn(v.providerKey, prior, q) {
 		return privacyReply
 	}
-	a, reply, known := voiceIntent(q)
+	steps, reply, known := voicePlan(q)
 	if known {
-		if a.Kind != "" {
+		for i, a := range steps {
+			// Allow posted input to take effect before rechecking the target.
+			if i > 0 {
+				select {
+				case <-ctx.Done():
+					return ""
+				case <-time.After(120 * time.Millisecond):
+				}
+			}
 			if ctx.Err() != nil {
 				return ""
 			}
 			if _, addressed := wakeCommand(q); a.Kind == "type" && !addressed {
 				return "Say OpenDive before typing."
 			}
-			if a.Kind != "open" && a.Kind != "media" && (v.focus == nil || !focus.matches(v.focus())) {
+			// Even media and launch steps in a sequence are bound to the
+			// original desktop. Single global commands remain independent.
+			bound := len(steps) > 1 || (a.Kind != "open" && a.Kind != "media")
+			if bound && (v.focus == nil || !focus.matches(v.focus())) {
 				return "I canceled that because focus changed or couldn't be verified."
 			}
+			if ctx.Err() != nil {
+				return ""
+			}
 			if err := v.act(ctx, a, focus); err != nil {
+				if a.Kind == "media" && (a.Key == "pause" || a.Key == "play") {
+					return "I couldn't control playback. Check your media player."
+				}
 				return "I couldn't do that here. Check the active app."
 			}
 		}
@@ -400,7 +427,13 @@ func (v *conversation) respondTurn(ctx context.Context, q, prior string, focus v
 		event.problem = &providerProblem{message: "Provider busy. Local commands still work.", retry: true, after: blockedUntil}
 		return event.problem.message
 	}
-	answer, err := v.answer(ctx, q, prior)
+	// Leave time to deliver the timeout diagnosis before the turn expires.
+	questionCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	answer, err := v.answer(questionCtx, q, prior)
+	if ctx.Err() != nil {
+		return ""
+	}
 	if err != nil {
 		event.problem = classifyProblem(err)
 		return event.problem.message
@@ -443,6 +476,20 @@ func replySegment(text string, short bool) (string, string) {
 	return strings.TrimSpace(string(runes[:end])), strings.TrimSpace(string(runes[end:]))
 }
 
+// Desktop recognition can split the same spoken name in two ways.
+// Normalize only the echo comparison, never the user's command.
+var echoNames = strings.NewReplacer("opendive", "open dive", "notepad", "note pad")
+
+func echoWords(text string) string {
+	words := normalizedSpeech(text)
+	if words == "" {
+		return ""
+	}
+	return " " + echoNames.Replace(words) + " "
+}
+
+const followUpWindow = 45 * time.Second
+
 // Only this loop changes the active turn. Cancellation stops the underlying
 // process/request and the sequence check discards late completions as well.
 func (v *conversation) loop() string {
@@ -451,13 +498,34 @@ func (v *conversation) loop() string {
 
 	var interrupt context.CancelFunc
 	var pending, current, prior, echo, phase string
-	var echoUntil time.Time
+	// Recognition may deliver the last fragment of a stopped reply while
+	// its replacement is already playing. Keep that fragment match local,
+	// bounded to one reply, and separate from provider context.
+	var trailingEcho string
+	var echoExpiry <-chan time.Time
+	finishEcho := func() {
+		if echo != "" {
+			trailingEcho, echo = echo, ""
+			echoExpiry = time.After(1200 * time.Millisecond)
+		}
+	}
+	var priorUntil, turnUntil time.Time
 	var expiry <-chan time.Time
-	remember := func(text string) {
-		prior, expiry = "", nil
-		if text != "" && !privateTurn(v.providerKey, "", text) {
-			prior = briefContext(text)
-			expiry = time.After(45 * time.Second)
+	forget := func() {
+		prior, expiry, priorUntil = "", nil, time.Time{}
+	}
+	remember := func(text string, until time.Time) {
+		forget()
+		if text != "" && time.Now().Before(until) && !privateTurn(v.providerKey, "", text) {
+			prior, priorUntil = briefContext(text), until
+			expiry = time.After(time.Until(until))
+		}
+	}
+	// The expiry timer can become ready alongside another event. Never use
+	// an expired exchange just because select chose the other event first.
+	expire := func() {
+		if prior != "" && !time.Now().Before(priorUntil) {
+			forget()
 		}
 	}
 	var timer *time.Timer
@@ -478,7 +546,8 @@ func (v *conversation) loop() string {
 		disarm()
 	}
 	defer cancel()
-	set := func(state, text string) { phase = state; v.publish(state, text) }
+	var captionVisible bool
+	set := func(state, text string) { phase = state; captionVisible = text != ""; v.publish(state, text) }
 	var blockedUntil time.Time
 	var retryQuestion, retryContext string
 	var retryExpires time.Time
@@ -503,7 +572,8 @@ func (v *conversation) loop() string {
 			set("Listening", full)
 			return
 		}
-		echo = normalizedSpeech(text)
+		finishEcho()
+		echo = echoWords(text)
 		set("Speaking", caption)
 		ctx, stop := context.WithCancel(v.ctx)
 		interrupt = stop
@@ -517,11 +587,20 @@ func (v *conversation) loop() string {
 	}
 	listen := func() {
 		if phase == "Speaking" {
-			echoUntil = time.Now().Add(900 * time.Millisecond)
+			finishEcho()
 		}
 		if phase == "Thinking" && v.answer != nil {
 			if question := modelQuestion(current); question != "" {
-				remember(strings.TrimSpace(prior + " " + question))
+				// A pause cannot renew an older exchange. Explicit corrections
+				// replace the old subject if interrupted before an answer.
+				until := turnUntil
+				if prior != "" && !strings.HasPrefix(normalizedSpeech(question), "actually ") {
+					question = prior + " " + question
+					if priorUntil.Before(until) {
+						until = priorUntil
+					}
+				}
+				remember(question, until)
 			}
 		}
 		current = ""
@@ -548,13 +627,23 @@ func (v *conversation) loop() string {
 		case <-clearReply:
 			clearRetry()
 			forgetReply()
-			if phase == "Speaking" || phase == "Listening" {
+			if phase == "Speaking" || (phase == "Listening" && captionVisible) {
 				cancel()
 				set("Listening", "")
 			}
+		case <-echoExpiry:
+			trailingEcho, echoExpiry = "", nil
 		case <-expiry:
-			remember("")
+			forget()
 		case <-deadline:
+			if phase == "Thinking" {
+				// A provider may ignore cancellation. Retire the turn on
+				// schedule so a late reply cannot be spoken or remembered.
+				current = ""
+				cancel()
+				set("Listening", "")
+				continue
+			}
 			target := focus
 			focus = voiceFocus{}
 			disarm()
@@ -566,13 +655,16 @@ func (v *conversation) loop() string {
 			cancel()
 			forgetReply()
 			current, pending = pending, ""
+			expire()
 			if privateTurn(v.providerKey, prior, current) {
-				remember("")
+				forget()
 				current, echo = "private", ""
 			}
 			set("Thinking", "")
-			ctx, stop := context.WithTimeout(v.ctx, 45*time.Second)
+			turnUntil = time.Now().Add(followUpWindow)
+			ctx, stop := context.WithDeadline(v.ctx, turnUntil)
 			interrupt = stop
+			arm(time.Until(turnUntil))
 			go func(n uint64, q, contextText string, target voiceFocus, until time.Time) {
 				defer stop()
 				event := voiceEvent{kind: "answer", turn: n}
@@ -583,6 +675,7 @@ func (v *conversation) loop() string {
 			if v.ctx.Err() != nil {
 				return ""
 			}
+			expire()
 			switch e.kind {
 			case "ready":
 				set("Listening", "")
@@ -631,10 +724,20 @@ func (v *conversation) loop() string {
 					}
 					continue
 				}
-				words := normalizedSpeech(e.text)
-				echoed := words != "quiet" && words != "continue" && words != "repeat" && words != "stop" && words != "stop listening" && words != "cancel" && words != "forget that" && words != "stop talking" &&
-					(phase == "Speaking" || time.Now().Before(echoUntil)) && strings.Contains(" "+echo+" ", " "+words+" ")
-				if e.kind == "empty" || words == "" || echoed {
+				cmd := e.text
+				if rest, ok := wakeCommand(cmd); ok {
+					cmd = rest
+				}
+				command := normalizedSpeech(cmd)
+				control := false
+				if e.kind == "final" {
+					switch command {
+					case "stop listening", "go to sleep", "turn off microphone", "end session", "stop talking", "stop speaking", "hold on", "quiet", "pause", "stop", "cancel", "never mind", "nevermind", "forget that", "continue", "repeat", "speak replies", "retry":
+						control = true
+					}
+				}
+				words := echoWords(e.text)
+				if e.kind == "empty" || words == "" || (!control && (strings.Contains(echo, words) || strings.Contains(trailingEcho, words))) {
 					if e.kind != "partial" {
 						focus = voiceFocus{}
 						if phase == "Hearing" {
@@ -651,11 +754,6 @@ func (v *conversation) loop() string {
 					}
 					continue
 				}
-				cmd := e.text
-				if rest, ok := wakeCommand(cmd); ok {
-					cmd = rest
-				}
-				command := normalizedSpeech(cmd)
 				if draft == nil && command == "retry" {
 					cancel()
 					focus = voiceFocus{}
@@ -669,7 +767,8 @@ func (v *conversation) loop() string {
 						set("Listening", "Provider busy. Wait before retrying.")
 						continue
 					}
-					pending, prior = retryQuestion, retryContext
+					pending = retryQuestion
+					remember(retryContext, retryExpires)
 					clearRetry()
 					forgetReply()
 					set("Finishing", "")
@@ -723,7 +822,7 @@ func (v *conversation) loop() string {
 				if _, addressed := wakeCommand(e.text); addressed && command == "start draft" {
 					cancel()
 					forgetReply()
-					remember("")
+					forget()
 					pending, current = "", ""
 					if v.focus == nil || !focus.matches(v.focus()) || v.canDraft == nil || !v.canDraft(focus) {
 						set("Listening", "Focus a Notepad editor and try again.")
@@ -756,7 +855,12 @@ func (v *conversation) loop() string {
 					play()
 					continue
 				case "quiet":
-					mode = "captions"
+					if phase == "Thinking" {
+						listen()
+					} else {
+						mode = "captions"
+					}
+					finishEcho()
 					cancel()
 					pending, current = "", ""
 					focus = voiceFocus{}
@@ -773,11 +877,12 @@ func (v *conversation) loop() string {
 					set("Listening", "")
 					continue
 				case "stop", "cancel", "never mind", "nevermind", "forget that":
+					finishEcho()
 					forgetReply()
 					cancel()
 					focus = voiceFocus{}
 					pending, current, echo = "", "", ""
-					remember("")
+					forget()
 					set("Listening", "")
 					continue
 				}
@@ -787,7 +892,7 @@ func (v *conversation) loop() string {
 				// A second recognition result replaces a cued phrase. Appending
 				// uncued fragments could leak a bystander into a model request.
 				if privateTurn(v.providerKey, pending, e.text) || privateTurn(v.providerKey, prior, e.text) {
-					remember("")
+					forget()
 					pending, echo = "private", ""
 				} else if pending != "private" {
 					_, addressed := wakeCommand(e.text)
@@ -802,7 +907,7 @@ func (v *conversation) loop() string {
 						pending = ""
 					}
 					if privateTurn(v.providerKey, prior, pending) {
-						remember("")
+						forget()
 						pending, echo = "private", ""
 					}
 				}
@@ -817,7 +922,7 @@ func (v *conversation) loop() string {
 				if e.turn != seq || phase != "Thinking" {
 					continue
 				}
-				if e.text == "" {
+				if e.text == "" || !time.Now().Before(turnUntil) {
 					current = ""
 					cancel()
 					set("Listening", "")
@@ -829,20 +934,23 @@ func (v *conversation) loop() string {
 					}
 					if e.problem.retry && modelQuestion(current) != "" && time.Until(blockedUntil) < 45*time.Second {
 						retryQuestion, retryContext = current, prior
-						retryExpires = time.Now().Add(45 * time.Second)
+						retryExpires = turnUntil
+						if prior != "" && priorUntil.Before(retryExpires) {
+							retryExpires = priorUntil
+						}
 						if time.Now().Before(blockedUntil) {
 							e.text += " Say retry in " + time.Until(blockedUntil).Round(time.Second).String() + "."
 						} else {
 							e.text += " Say retry to try again."
 						}
 					}
-					remember("")
+					forget()
 				} else if e.text == privacyReply || e.text == modelErrorReply {
-					remember("")
+					forget()
 				} else if q := modelQuestion(current); q != "" && v.answer != nil {
-					remember(q + " / " + e.text)
+					remember(q+" / "+e.text, time.Now().Add(followUpWindow))
 				} else {
-					remember("")
+					forget()
 				}
 				current = ""
 				cancel()
@@ -854,7 +962,7 @@ func (v *conversation) loop() string {
 				if e.turn != seq || phase != "Speaking" {
 					continue
 				}
-				echoUntil = time.Now().Add(1200 * time.Millisecond)
+				finishEcho()
 				set("Listening", e.text)
 			}
 		}

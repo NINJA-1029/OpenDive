@@ -15,13 +15,6 @@ var (
 	dragPattern    = regexp.MustCompile(`^drag (\d{1,4})[ ,]+(\d{1,4}) to (\d{1,4})[ ,]+(\d{1,4})$`)
 	scrollPattern  = regexp.MustCompile(`^scroll (up|down)(?: (\d{1,2}))?$`)
 	keyPattern     = regexp.MustCompile(`^(?:[a-z0-9=.,/\[\]-]|f(?:[1-9]|1[012])|enter|tab|esc|space|backspace|delete|insert|home|end|pageup|pagedown|left|right|up|down)$`)
-	shortcuts      = map[string]string{
-		"next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab", "new tab": "ctrl+t", "close tab": "ctrl+w",
-		"zoom in": "ctrl+=", "zoom out": "ctrl+-", "reset zoom": "ctrl+0", "select all": "ctrl+a",
-		"copy": "ctrl+c", "paste": "ctrl+v", "cut": "ctrl+x", "undo": "ctrl+z", "redo": "ctrl+y",
-		"find": "ctrl+f", "save": "ctrl+s", "refresh": "ctrl+r", "go back": "alt+left", "go forward": "alt+right",
-		"page down": "pagedown", "page up": "pageup", "press enter": "enter",
-	}
 )
 
 func number(s string) int { n, _ := strconv.Atoi(s); return n }
@@ -46,8 +39,11 @@ func localCommand(raw string) (Action, bool) {
 			}
 		}
 	}
-	if key, ok := shortcuts[s]; ok {
-		return Action{Kind: "press", Key: key}, true
+	if s == "help" || s == "what can you do" || s == "what can you do?" {
+		return Action{Kind: "help"}, true
+	}
+	if a, ok := namedCommand(s); ok {
+		return a, true
 	}
 	if len(raw) > 5 && strings.EqualFold(raw[:5], "type ") {
 		return Action{Kind: "type", Text: raw[5:]}, true
