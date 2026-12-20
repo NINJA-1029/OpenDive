@@ -260,6 +260,12 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 		}
 		var known bool
 		t.next, known = localCommand(t.Goal)
+		switch t.next.Kind {
+		case "help":
+			return reply{Phase: "done", Label: "Local commands", Detail: consoleCapabilityHelp()}, nil
+		case "media":
+			return reply{Phase: "done", Label: "Voice command", Detail: "Start listening and say the media command. No input sent."}, nil
+		}
 		t.model = !known
 		if t.model {
 			if t.Provider.Vendor == "offline" || t.Provider.Vendor == "" {

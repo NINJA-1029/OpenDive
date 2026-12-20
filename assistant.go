@@ -254,20 +254,6 @@ func voiceIntent(raw string) (Action, string, bool) {
 		text = "next tab"
 	case "go to the previous tab", "switch to the previous tab":
 		text = "previous tab"
-	case "turn it up", "volume up", "turn up the volume", "louder":
-		return Action{Kind: "media", Key: "louder"}, "Volume up.", true
-	case "turn it down", "volume down", "turn down the volume", "quieter":
-		return Action{Kind: "media", Key: "quieter"}, "Volume down.", true
-	case "pause music", "pause the music", "pause playback":
-		return Action{Kind: "media", Key: "pause"}, "Done.", true
-	case "resume music", "resume the music", "resume playback":
-		return Action{Kind: "media", Key: "play"}, "Done.", true
-	case "play pause", "toggle playback":
-		return Action{Kind: "media", Key: "toggle"}, "Done.", true
-	case "next track", "next song":
-		return Action{Kind: "media", Key: "next"}, "Done.", true
-	case "previous track", "previous song":
-		return Action{Kind: "media", Key: "back"}, "Done.", true
 	case "time", "what time is it", "what is the time", "tell me the time":
 		return Action{}, time.Now().Format("It's 3:04 PM."), true
 	case "date", "what day is it", "what is the date", "what s the date", "today s date":
@@ -275,7 +261,7 @@ func voiceIntent(raw string) (Action, string, bool) {
 	case "hello", "hi", "hey", "hello opendive":
 		return Action{}, "I'm listening. How can I help?", true
 	case "help", "what can you do":
-		return Action{}, "Try opening Calculator or scrolling down. Say OpenDive before a question. Say stop listening to end the session.", true
+		return Action{}, voiceCapabilityHelp(), true
 	}
 	if !strings.HasPrefix(strings.ToLower(text), "type ") {
 		text = strings.TrimRight(text, "!?")
@@ -284,25 +270,40 @@ func voiceIntent(raw string) (Action, string, bool) {
 	if !known {
 		return Action{}, "", false
 	}
-	if validate(a, false) == nil {
-		switch a.Kind {
-		case "open":
-			switch a.Text {
-			case "notepad", "calculator", "paint", "clock":
-				return a, "Opened " + a.Text + ".", true
-			}
-		case "scroll":
-			return a, "Done.", true
-		case "type":
-			return a, "Typed in Notepad.", true
-		case "press":
-			switch a.Key {
-			case "ctrl+tab", "ctrl+shift+tab", "ctrl+t", "ctrl+=", "ctrl+-", "ctrl+0", "pagedown", "pageup":
-				return a, "Done.", true
-			}
-		}
+	reply, allowed := voiceCapability(a)
+	if !allowed {
+		return Action{}, reply, true
 	}
-	return Action{}, "That step needs the console.", true
+	return a, reply, true
+}
+
+var voiceSeparator = regexp.MustCompile(`(?i)\b(?:and\s+)?then\b`)
+
+// A sequence is local-only. Validate every step before performing any work.
+// Dictation keeps its entire literal payload, including the word "then".
+func voicePlan(raw string) ([]Action, string, bool) {
+	a, reply, known := voiceIntent(raw)
+	if a.Kind == "type" || !voiceSeparator.MatchString(raw) {
+		if a.Kind == "" {
+			return nil, reply, known
+		}
+		return []Action{a}, reply, true
+	}
+	const unsupported = "That sequence needs the console. Try two or three local commands."
+	parts := voiceSeparator.Split(raw, 4)
+	if len(parts) > 3 {
+		return nil, unsupported, true
+	}
+	steps := make([]Action, 0, len(parts))
+	for i, part := range parts {
+		step, _, ok := voiceIntent(strings.Trim(part, " ,.!?"))
+		// A launch can move focus asynchronously. Never follow it with input.
+		if !ok || step.Kind == "" || step.Kind == "type" || (step.Kind == "open" && i != len(parts)-1) {
+			return nil, unsupported, true
+		}
+		steps = append(steps, step)
+	}
+	return steps, "Done.", true
 }
 
 const modelErrorReply = "I couldn't get a reply. Check your model settings."
@@ -315,7 +316,7 @@ func modelQuestion(raw string) string {
 	if !addressed || privateText(raw) {
 		return ""
 	}
-	if _, _, local := voiceIntent(raw); local {
+	if _, _, local := voicePlan(raw); local {
 		return ""
 	}
 	return q
@@ -325,16 +326,27 @@ func (v *conversation) respond(ctx context.Context, q, prior string, focus voice
 	if privateTurn(v.providerKey, prior, q) {
 		return privacyReply
 	}
-	a, reply, known := voiceIntent(q)
+	steps, reply, known := voicePlan(q)
 	if known {
-		if a.Kind != "" {
+		for i, a := range steps {
+			// Allow posted input to take effect before rechecking the target.
+			if i > 0 {
+				select {
+				case <-ctx.Done():
+					return ""
+				case <-time.After(120 * time.Millisecond):
+				}
+			}
 			if ctx.Err() != nil {
 				return ""
 			}
 			if _, addressed := wakeCommand(q); a.Kind == "type" && !addressed {
 				return "Say OpenDive before typing."
 			}
-			if a.Kind != "open" && a.Kind != "media" && (v.focus == nil || !focus.matches(v.focus())) {
+			// Even media and launch steps in a sequence are bound to the
+			// original desktop. Single global commands remain independent.
+			bound := len(steps) > 1 || (a.Kind != "open" && a.Kind != "media")
+			if bound && (v.focus == nil || !focus.matches(v.focus())) {
 				return "I canceled that because focus changed or couldn't be verified."
 			}
 			if ctx.Err() != nil {

@@ -275,7 +275,7 @@ func voiceAction(ctx context.Context, a Action, expected voiceFocus) error {
 		}
 		return t.typeVoice(ctx, a.Text, expected)
 	}
-	if a.Kind == "press" && !browser && strings.HasPrefix(a.Key, "ctrl+") {
+	if a.Kind == "press" && ((!browser && strings.HasPrefix(a.Key, "ctrl+")) || (browser && (a.Key == "home" || a.Key == "end"))) {
 		return inactive
 	}
 	if err := t.check(ctx, true, false); err != nil {
@@ -285,7 +285,7 @@ func voiceAction(ctx context.Context, a Action, expected voiceFocus) error {
 		return inactive
 	}
 	if a.Kind == "press" {
-		if a.Key == "pageup" || a.Key == "pagedown" {
+		if a.Key == "pageup" || a.Key == "pagedown" || a.Key == "home" || a.Key == "end" {
 			return t.postKey(expected.control, uintptr(vkByName[a.Key]))
 		}
 		// Browser shortcuts require real modifier state. Send the whole
