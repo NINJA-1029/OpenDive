@@ -98,6 +98,28 @@ Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait fo
 3. Check the image and destination before sharing. **Actual size** lets you inspect details. Sending shares the displayed JPEG, your request and prior actions in that task. The selected service may charge for requests. Audio stays on the device.
 4. For a proposed pointer action, inspect the target ring. Verify the exact text, keys or destination before approving any action. Drive and Background take a new local capture before model actions to detect large changes. They offer a new image for review after each step, for up to eight actions. Reviews expire after three minutes.
 
+## Data handling and release terms
+
+| Mode | What goes where | Temporary files and retention | Stop or clear |
+| --- | --- | --- | --- |
+| Offline voice, dictation and playback | Windows desktop speech handles audio locally. Commands can send input to the active app. | Working audio, drafts and context in memory. The target app can save inserted text. | Stop listening, discard drafts and remove unwanted text in the app. |
+| Addressed voice questions | With permission, text and recent context go to the selected provider or local model endpoint. | No OpenDive audio file. Provider logs follow its policy. | Say “forget that”, stop listening and turn off spoken questions. |
+| Local transcription | If selected, the local transcription endpoint receives WAV audio. | In-memory request. The server may log, store or forward it. | Stop recording and clear logs at the server. |
+| Console and vision | Local commands stay on-device. Model tasks send prompts and any included capture to the configured service. | Frames and activity in memory. The service controls remote retention. | Stop, clear activity and disconnect the model. |
+| Live and Watch | Selected window frames reach the local console. AI Watch sends sampled frames and instructions to the provider. | Latest frame in memory. Provider policy applies to sends. | Disable Watch and end the stream. |
+| MCP | Granted clients can obtain permitted frames or results and request actions. Model tasks can also send data to the model service. | No OpenDive task log. Each client controls its copies and grant storage. | Revoke the grant, end streaming and clear client configuration and logs. |
+| Codex CLI vision | The CLI receives the prompt and image and can send them to its configured backend. | OpenDive removes its temporary OpenDive-vision-* directory on return. After a crash, check %TEMP% after quitting. CLI and service storage are separate. | Cancel, disconnect and review CLI history and account controls. |
+
+Quit fully from the tray to clear session memory. Reset preferences separately and disable tray startup if enabled. Clear browser site data and clipboard history where needed. Revocation stops future sharing. Ask each recipient about deletion of earlier copies. Manual update checks contact GitHub. Inspect local diagnostic reports before copying them.
+
+### Private reporting and support
+
+This is a preview. A supported-version policy and private reporting channel await maintainer approval. Until one is published, withhold sensitive details. Public issues should contain only a sanitized symptom, build number and synthetic examples. Omit private data, reproduction secrets and exploit details.
+
+### Project terms and third-party notices
+
+Project licensing and redistribution terms await the owner's decision. Hold public distribution pending approval. Go-LICENSE.txt covers the bundled Go runtime and standard library only. Windows speech, browser, optional model services and Codex CLI are supplied separately under their respective terms.
+
 ## Limits and privacy
 
 - Settings, API keys and activity are kept in session memory. The optional Codex CLI vision integration uses a temporary image file. OpenDive writes no task log. Do not share your local session URL. The browser and your chosen provider have their own storage policies.
@@ -135,6 +157,8 @@ Open **Settings → Troubleshooting → Preview local report**. Inspect the enti
 Leave out screenshots, private text, device names, paths, session links, tokens and credentials.
 
 ## Portable updates and rollback
+
+Before publishing, review [data handling, reporting and project terms](#data-handling-and-release-terms). Confirm owner approvals, compare the packaged README with this guide and verify SHA256SUMS.txt.
 
 **Settings → Portable updates** shows the installed version. Only the manual check contacts GitHub for release metadata. Stable is the default channel. Preview releases require explicit opt-in. This preview has no pinned publisher key. Release notes may be viewed, but package staging remains disabled until #15 establishes the trusted release source.
 
