@@ -107,6 +107,10 @@ func (s *service) taskStep(ctx context.Context, op string, r request, owner stri
 	var empty taskStatus
 	a := &s.activity
 	a.mu.Lock()
+	if s.locked.Load() || s.detached.Load() {
+		a.mu.Unlock()
+		return reply{}, empty, errors.New("unlock and reopen the console first")
+	}
 	if op == "start" && a.running == "" {
 		a.review = nil
 	}

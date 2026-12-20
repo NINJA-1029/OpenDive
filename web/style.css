@@ -22,10 +22,12 @@ button, [data-icon], .row, .bar, .identity, nav, .target, label.check { display:
 button {
   cursor: pointer; background: transparent; border-color: transparent; padding: 9px 12px;
   font-weight: 600; font-size: 14px; white-space: nowrap; justify-content: center;
-  transition: background .14s, color .14s, border .14s;
 }
 button:hover:not(:disabled) { background: #e8edfa; }
-button:active:not(:disabled) { transform: translateY(1px); }
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background .14s, color .14s, border .14s; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+}
 button:disabled, textarea:disabled, select:disabled, fieldset:disabled { opacity: .58; cursor: default; }
 :focus-visible { outline: 3px solid #739bff; outline-offset: 2px; }
 button svg, [data-icon] svg { width: 18px; height: 18px; flex-shrink: 0; }

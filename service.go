@@ -123,6 +123,17 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	probeCancel   context.CancelFunc // protected by startMu
+	trayAvailable atomic.Bool
+	closeToTray   atomic.Bool
+	startAtLogin  atomic.Bool
+	locked        atomic.Bool
+	resident      atomic.Bool // A live tray explicitly owns the session while the console is absent.
+	openSettings  atomic.Bool
+	resumeHint    atomic.Bool
+	saveTray      func(bool, bool) error
+	launchUI      func(string) error
+
 	startMu     sync.Mutex
 	stopEpoch   atomic.Uint64
 	detachTimer *time.Timer
@@ -153,6 +164,9 @@ func (s *service) stop(key bool) <-chan struct{} {
 // Reject starts already queued while this stop was in progress.
 func (s *service) stopLocked(key bool) <-chan struct{} {
 	defer s.stopEpoch.Add(1)
+	if s.probeCancel != nil {
+		s.probeCancel()
+	}
 	done := s.assistant.stop()
 	active := done != nil || s.stream.Status().Active
 	s.endStream()
@@ -190,6 +204,11 @@ func (s *service) status() any {
 	v := map[string]any{"listening": a.listening, "transcript": a.transcript, "voiceError": a.problem, "stopped": a.stopped}
 	a.transcript, a.problem, a.stopped = "", "", false
 	a.mu.Unlock()
+	v["trayAvailable"] = s.trayAvailable.Load()
+	v["closeToTray"] = s.closeToTray.Load()
+	v["startAtLogin"] = s.startAtLogin.Load()
+	v["locked"] = s.locked.Load()
+	v["openSettings"] = s.openSettings.Swap(false)
 	v["assistant"] = s.assistant.status()
 	v["stream"] = s.stream.Status()
 	v["watch"] = s.watch.status()
@@ -211,7 +230,7 @@ func (s *service) status() any {
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
 	// Take a consistent snapshot across starts, shutdown and controller renewals.
 	switch op {
-	case "status", "detach", "quit":
+	case "status", "detach", "quit", "tray", "preferences", "savePreferences", "resetPreferences":
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
 	case "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
@@ -224,8 +243,15 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 			return struct{}{}, waitForVoiceStop(ctx, done)
 		}
 		defer s.startMu.Unlock()
-		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.detached.Load() || s.ctx.Err() != nil || s.expired(time.Now()) {
+		if s.locked.Load() || epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.detached.Load() || s.ctx.Err() != nil || s.expired(time.Now()) {
 			return nil, errors.New("reopen the console first")
+		}
+	}
+	if s.locked.Load() {
+		switch op {
+		case "status", "detach", "quit", "stop":
+		default:
+			return nil, errors.New("unlock the session first")
 		}
 	}
 	if s.assistant.status().Active {
@@ -235,6 +261,27 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		}
 	}
 	switch op {
+	case "preferences", "savePreferences", "resetPreferences":
+		if op != "preferences" && (s.detached.Load() || s.expired(time.Now())) {
+			return nil, errors.New("reopen the console to change preferences")
+		}
+		if op == "resetPreferences" && s.probeCancel != nil {
+			s.probeCancel()
+		}
+		return managePreferences(op, savedPreferences{Speed: r.Speed, AutoFloat: r.AutoFloat})
+	case "testProvider":
+		return s.testProvider(ctx, r.Provider)
+	case "bind":
+		_ = s.island.bind(r.Text)
+	case "tray":
+		if !s.trayAvailable.Load() || s.detached.Load() || s.expired(time.Now()) || s.saveTray == nil {
+			return nil, errors.New("reopen the Windows console to configure the tray")
+		}
+		if err := s.saveTray(r.CloseToTray, r.StartAtLogin); err != nil {
+			return nil, err
+		}
+		s.closeToTray.Store(r.CloseToTray)
+		s.startAtLogin.Store(r.StartAtLogin)
 	case "assistant":
 		_ = s.island.bind(r.Text)
 		return struct{}{}, s.startAssistant(r)
@@ -254,7 +301,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		now := time.Now()
 		// After system sleep a status request can beat the watchdog tick.
 		// Reattach the controller, but never revive an expired capture.
-		if s.expired(now) {
+		if !s.resident.Swap(false) && s.expired(now) {
 			s.stopLocked(false)
 		}
 		s.last.Store(now.Unix())
@@ -262,6 +309,19 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		return s.status(), nil
 	case "detach":
 		s.detached.Store(true)
+		if s.trayAvailable.Load() && s.closeToTray.Load() {
+			s.resident.Store(true)
+			s.stopEpoch.Add(1)
+			// Only continuous voice can outlive a deliberate console close.
+			if s.probeCancel != nil {
+				s.probeCancel()
+			}
+			s.endStream()
+			s.hands.stop()
+			s.dismiss(false)
+			s.audio.halt()
+			break
+		}
 		s.stopLocked(false)
 		if s.detachTimer != nil {
 			s.detachTimer.Stop()
@@ -392,16 +452,21 @@ func (s *service) expired(now time.Time) bool {
 }
 
 func (s *service) expireController(now time.Time) bool {
-	if !s.expired(now) {
+	if s.resident.Load() || !s.expired(now) {
 		return false
 	}
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
-	if !s.expired(now) {
+	if s.resident.Load() || !s.expired(now) {
 		return false
 	}
 	s.detached.Store(true)
 	s.stopLocked(false)
+	if s.trayAvailable.Load() && s.closeToTray.Load() {
+		// A crashed controller always releases capture, even in tray mode.
+		s.resident.Store(true)
+		return false
+	}
 	s.quit()
 	return true
 }
@@ -441,6 +506,15 @@ func main() {
 		}
 		return
 	}
+	release, err := claimInstance()
+	if err != nil {
+		showError("Cannot start OpenDive. Check the Windows session.")
+		return
+	}
+	if release == nil {
+		return
+	}
+	defer release()
 	initDesktop()
 	sock, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -450,6 +524,8 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &service{ctx: ctx, quit: cancel, host: sock.Addr().String(), token: secret()}
+	s.launchUI = openUI
+	s.saveTray = persistTray
 	s.raw = effects{listWindows, capture, planVision, perform}
 	s.app.fx = s.raw
 	s.app.fx.capture = func(ctx context.Context, id string) ([]byte, error) { return s.stream.Snapshot(ctx, s.raw, id) }
@@ -457,7 +533,12 @@ func main() {
 	s.detached.Store(true) // Wait for the console's first authenticated status request.
 	server := http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 20 * time.Second, WriteTimeout: 100 * time.Second, MaxHeaderBytes: 16384}
 	go func() { defer cancel(); _ = server.Serve(sock) }()
-	if err := openUI("http://" + s.host + "/#" + s.token); err != nil {
+	s.closeToTray.Store(trayPreference())
+	s.startAtLogin.Store(trayStartup())
+	s.trayAvailable.Store(startTray(s))
+	if len(os.Args) == 2 && os.Args[1] == "--tray" && s.trayAvailable.Load() && s.startAtLogin.Load() {
+		s.resident.Store(true)
+	} else if err := s.openConsole(); err != nil {
 		showError("OpenDive could not open a browser. Install Microsoft Edge or set a default browser.")
 		cancel()
 	}
@@ -471,7 +552,7 @@ func main() {
 		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.hands.running() || s.assistant.status().Active {
 			return
 		}
-		if !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
+		if !s.locked.Load() && !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
 			s.audio.start(ctx, true, "")
 		}
 	})

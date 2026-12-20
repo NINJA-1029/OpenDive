@@ -56,6 +56,39 @@ func (i *islandHost) restore() {
 		winUI.NewProc("SetForegroundWindow").Call(h)
 	}
 }
+
+var (
+	islandMonitorAt  = winUI.NewProc("MonitorFromPoint")
+	islandWorkArea   = winUI.NewProc("GetMonitorInfoW")
+	islandMonitorDPI = syscall.NewLazyDLL("shcore.dll").NewProc("GetDpiForMonitor")
+)
+
+type islandLayout struct {
+	origin, size winPoint
+}
+
+// Query the destination monitor before moving. GetDpiForWindow alone still
+// describes the old monitor on the first frame across a display boundary.
+func placeIsland(point, offset winPoint, centered bool) (islandLayout, bool) {
+	monitor, _, _ := islandMonitorAt.Call(point.pair(), 2) // MONITOR_DEFAULTTONEAREST
+	var info struct {
+		size          uint32
+		monitor, work [4]int32
+		flags         uint32
+	}
+	info.size = uint32(unsafe.Sizeof(info))
+	ok, _, _ := islandWorkArea.Call(monitor, uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return islandLayout{}, false
+	}
+	var dpi, vertical int32
+	if islandMonitorDPI.Find() == nil {
+		islandMonitorDPI.Call(monitor, 0, uintptr(unsafe.Pointer(&dpi)), uintptr(unsafe.Pointer(&vertical)))
+	}
+	x, y, w, h := islandBounds(info.work, dpi, point.x-offset.x, point.y-offset.y, centered)
+	return islandLayout{winPoint{x, y}, winPoint{w, h}}, h >= 4
+}
+
 func (i *islandHost) run(ctx context.Context, s *service) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -67,25 +100,33 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 		return
 	}
 	defer winUI.NewProc("DestroyWindow").Call(h)
-	dpi := uintptr(96)
-	if get := winUI.NewProc("GetDpiForWindow"); get.Find() == nil {
-		if n, _, _ := get.Call(h); n > 0 {
-			dpi = n
-		}
-	}
-	scale := func(n int) int32 { return int32(uintptr(n) * dpi / 96) }
-	size := winPoint{scale(246), scale(46)}
-	sw, _, _ := winUI.NewProc("GetSystemMetrics").Call(0)
-	origin := winPoint{(int32(sw) - size.x) / 2, scale(12)}
 	i.ready.Store(true)
 	defer i.ready.Store(false)
-	visible := false
+	visible, centered, pressed, dragged := false, true, false, false
+	var layout islandLayout
+	var anchor, grab, grabSize winPoint
+	var nextCheck time.Time
+	var reduced bool
+	var unregister func()
+	defer func() {
+		if unregister != nil {
+			unregister()
+		}
+	}()
 	previous := ""
-	tick := time.NewTicker(80 * time.Millisecond)
+	const normal = 80 * time.Millisecond
+	tick := time.NewTicker(normal)
 	defer tick.Stop()
 	peek := winUI.NewProc("PeekMessageW")
 	dispatch := winUI.NewProc("DispatchMessageW")
 	show := winUI.NewProc("ShowWindow")
+	open := func() { go s.trayAction("open") }
+	dock := func() {
+		if point, err := winCursor(); err == nil {
+			centered, anchor = true, point
+			nextCheck = time.Time{}
+		}
+	}
 	type message struct {
 		window  uintptr
 		kind    uint32
@@ -100,49 +141,114 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			return
 		case now := <-tick.C:
 			var m message
+			moving := false
 			for {
 				ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1)
 				if ok == 0 {
 					break
 				}
 				switch m.kind {
-				case 0x202: // WM_LBUTTONUP
-					if int32(int16(m.l)) >= size.x-size.y {
+				case 0x312: // WM_HOTKEY
+					switch islandKey(m.w) {
+					case "open":
+						open()
+					case "dock":
+						dock()
+					}
+				case 0x201: // WM_LBUTTONDOWN
+					x, y := int32(int16(m.l)), int32(int16(m.l>>16))
+					if islandStopHit(x, y, layout.size.x, layout.size.y) {
 						s.stop(true)
 					} else {
-						i.restore()
+						pressed, dragged, grab = true, false, winPoint{x, y}
+						grabSize = layout.size
+						tick.Reset(16 * time.Millisecond)
 					}
+				case 0x202: // WM_LBUTTONUP
+					if pressed {
+						if !dragged && unmovedIsland(m.pt, layout.origin, grab) {
+							open()
+						} else {
+							centered, moving, anchor = false, true, m.pt
+						}
+					}
+					pressed = false
+					tick.Reset(normal)
 				case 0x205:
 					s.stop(true)
+				case 0x208: // middle-click docks at the top of this monitor
+					dock()
 				default:
 					dispatch.Call(uintptr(unsafe.Pointer(&m)))
 				}
 			}
 			state := s.assistant.status()
-			if !state.Active {
-				if visible {
-					show.Call(h, 0)
-					i.restore()
-					visible = false
-					previous = ""
-				}
-				continue
-			}
 			front, _, _ := getFront.Call()
-			if front != 0 && front == i.host.Load() {
+			if !state.Active || (front != 0 && front == i.host.Load()) {
 				if visible {
 					show.Call(h, 0)
-					visible = false
+					unregister()
+					unregister = nil
+					if !state.Active {
+						i.restore()
+					}
+					visible, pressed = false, false
+					tick.Reset(normal)
 					previous = ""
 				}
 				continue
 			}
-			animated := state.Phase == "Hearing" || state.Phase == "Speaking" || state.Phase == "Thinking"
+			// A nonactivating window cannot keep mouse capture outside its
+			// bounds. Follow the pointer only during a drag begun on the island.
+			if pressed {
+				if p, err := winCursor(); err == nil && (dragged || !unmovedIsland(p, layout.origin, grab)) {
+					dragged, moving, centered, anchor = true, true, false, p
+				}
+				if !downNow(1) {
+					pressed = false
+					tick.Reset(normal)
+				}
+			}
+			redraw := false
+			if !visible || !now.Before(nextCheck) || moving {
+				if !now.Before(nextCheck) || !visible {
+					nextCheck = now.Add(500 * time.Millisecond)
+					motionOff := islandReducedMotion()
+					redraw = reduced != motionOff
+					reduced = motionOff
+				}
+				offset := grab
+				if !moving {
+					offset = winPoint{layout.size.x / 2, layout.size.y / 2}
+				}
+				if next, ok := placeIsland(anchor, offset, centered); ok {
+					// Preserve the relative grab point across DPI boundaries.
+					if moving && next.size != grabSize && grabSize.x > 0 && grabSize.y > 0 {
+						grab = winPoint{grab.x * next.size.x / grabSize.x, grab.y * next.size.y / grabSize.y}
+						grabSize = next.size
+						if scaled, ok := placeIsland(anchor, grab, false); ok {
+							next = scaled
+						}
+					}
+					redraw = redraw || layout != next
+					layout = next
+					// Keep an anchor inside the work area even when the pointer
+					// releases outside the island and no button-up arrives.
+					anchor = winPoint{layout.origin.x + layout.size.x/2, layout.origin.y + layout.size.y/2}
+				}
+			}
+			animated := islandAnimated(state.Phase, reduced)
 			key := state.Phase + "/" + state.Vendor
-			if previous == key && !animated {
+			if previous == key && !animated && !redraw {
 				continue
 			}
-			if err := paintIsland(h, origin, size, state.Phase, state.Vendor, now); err != nil {
+			if previous != key {
+				setIslandName(h, islandAccessibleName(state.Phase, state.Vendor))
+			}
+			if reduced {
+				now = time.Time{}
+			}
+			if layout.size.y == 0 || paintIsland(h, layout.origin, layout.size, state.Phase, state.Vendor, now) != nil {
 				i.ready.Store(false)
 				s.stop(true)
 				i.restore()
@@ -151,10 +257,16 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			previous = key
 			if !visible {
 				show.Call(h, 8)
+				unregister = registerIslandKeys()
 				visible = true
 			}
 		}
 	}
+}
+
+func unmovedIsland(point, origin, grab winPoint) bool {
+	dx, dy := point.x-origin.x-grab.x, point.y-origin.y-grab.y
+	return dx > -4 && dx < 4 && dy > -4 && dy < 4
 }
 
 // Use the running session's provider, never an editable setting or endpoint.
@@ -227,7 +339,7 @@ func paintIsland(h uintptr, origin, size winPoint, phase, vendor string, now tim
 	}
 	color.Call(dc, tint)
 	for j, n := range []int{4, 8, 13, 6, 10, 5, 3} {
-		if phase == "Hearing" || phase == "Speaking" || phase == "Thinking" {
+		if islandAnimated(phase, now.IsZero()) {
 			n = 3 + int(10*math.Abs(math.Sin(float64(now.UnixMilli()%10000)*0.009+float64(j)*0.8)))
 		}
 		x := px(17 + j*5)

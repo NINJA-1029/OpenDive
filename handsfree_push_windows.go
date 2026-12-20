@@ -137,7 +137,7 @@ func watchPushToTalk(ctx context.Context, s *service) {
 		epoch := s.stopEpoch.Load()
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
-		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.detached.Load() || time.Now().Unix()-s.last.Load() >= 8 || s.hands.running() || s.assistant.status().Active {
+		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.locked.Load() || s.detached.Load() || time.Now().Unix()-s.last.Load() >= 8 || s.hands.running() || s.assistant.status().Active {
 			return
 		}
 		a := &s.audio

@@ -29,3 +29,11 @@ func (*islandHost) minimize(string) error         { return unavailable }
 func (*islandHost) alive() bool                   { return false }
 
 func (*islandHost) bind(string) error { return unavailable }
+
+func (*islandHost) restore() {}
+func islandDestination(vendor string) string {
+	if vendor == "offline" || vendor == "" {
+		return "Commands only"
+	}
+	return "Model enabled"
+}
