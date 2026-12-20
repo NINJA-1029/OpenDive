@@ -177,9 +177,9 @@ public static class OpenDiveEvents {
         engine.SpeechHypothesized += (s,e) => Emit("partial",e.Result.Text);
         engine.SpeechRecognized += (s,e) => {
             if(e.Result.Confidence >= 0.55) Emit("final",e.Result.Text);
-            else Emit("empty","");
+            else Emit("uncertain","");
         };
-        engine.SpeechRecognitionRejected += (s,e) => Emit("empty","");
+        engine.SpeechRecognitionRejected += (s,e) => Emit("rejected","");
         engine.RecognizeCompleted += (s,e) => Emit("error","Speech recognition stopped.");
     }
 }
@@ -196,7 +196,11 @@ const conversationScript = desktopRecognizer + speechEvents + `
 ` + endRecognizer
 
 func conversationSpeech(ctx context.Context, event func(string, string)) error {
-	return readPhrases(ctx, conversationScript, func(line string) {
+	script := conversationScript
+	if ctx.Value(longPauseKey{}) == true {
+		script = strings.NewReplacer("Milliseconds(400)", "Milliseconds(1000)", "Milliseconds(720)", "Milliseconds(1450)").Replace(script)
+	}
+	return readPhrases(ctx, script, func(line string) {
 		kind, text, ok := strings.Cut(line, "|")
 		if ok {
 			event(kind, text)
