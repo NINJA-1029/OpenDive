@@ -194,6 +194,7 @@
     <form id="prefs" autocomplete="off">
       <div class="row top">
         <h2 id="prefsTitle">Settings</h2>
+        <a href="https://github.com/NINJA-1029/OpenDive#data-handling-and-release-terms" target="_blank" rel="noopener noreferrer">Data handling, private reporting and license status (GitHub)</a>
         <button id="cancel" type="button" data-icon="x" aria-label="Close settings"></button>
       </div>
       <label>AI connection
@@ -255,11 +256,15 @@
         <button type="button" id="applyAudio">Apply devices now</button>
         <p role="status" id="audioResult"></p>
         <p>In Notepad, say “OpenDive start draft”. Say “scratch that”, “replace last phrase with …”, “new paragraph”, “comma”, “period”, “literal …”, “insert draft” or “discard”. Keep focus in the same editor.</p>
+        <label><input id="longPause" type="checkbox"> Allow longer pauses between words (1 second)</label>
+        <label><input id="requireWake" type="checkbox"> Require “OpenDive” before automatic commands. Stop stays available. Draft dictation remains continuous.</label>
         <label>Continuous replies<select id="replyMode">
           <option value="spoken">Spoken</option><option value="captions">Captions only</option>
           <option value="short">Short spoken answer</option>
         </select></label>
         <p>Say “quiet” to mute, “speak replies” to resume, “continue” for more, or “repeat” to replay. Full text stays in the console for up to 45 seconds.</p>
+        <label class="check"><input type="checkbox" id="alwaysOnTop">Always on top for this session (Ctrl+Alt+P)</label>
+        <p>Ctrl+Alt+T focuses the command field. Ctrl+Alt+H hides or reveals the bar. Hiding keeps capture active. Esc stops it.</p>
         <label class="check"><input type="checkbox" id="autoFloat" checked>Minimize to the island when listening starts</label>
         <label class="check"><input type="checkbox" id="speak">Speak console replies aloud</label>
         <p>Voice commands run automatically, even in Preview. Say “OpenDive” before typing or asking a model. Anyone nearby can speak. Say “stop listening” or press Esc to stop.</p>
