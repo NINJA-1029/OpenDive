@@ -15,7 +15,7 @@ const studio = (() => {
     $(id).textContent = on ? text : 'Off';
   };
   function message(error='') {
-    $('liveError').textContent = error;
+    announce('liveError',error);
     $('liveError').hidden = !error;
     if (error) status('Live session needs attention','error');
   }
@@ -61,7 +61,7 @@ const studio = (() => {
     const vendor = names[provider.vendor];
     announce('sharing', [
       watching ? 'Sharing changed frames with '+vendor+'.' : '',
-      connected ? 'MCP clients can read the live window.' : ''
+      connected ? 'MCP grants are active. Review permissions below.' : ''
     ].filter(Boolean).join(' ') || 'Frames stay on this device until you enable sharing.');
     setBadge('watchBadge',watching,(watcher.count || 0)+' / 60');
     setBadge('bridgeBadge',connected);
@@ -79,10 +79,10 @@ const studio = (() => {
     $('listenButton').textContent = handsfree ? 'Stop listening' : 'Start listening';
     $('listenButton').disabled = locked;
     $('listenButton').classList.toggle('end',handsfree);
-    $('bridgeButton').textContent = connected ? 'Disconnect' : 'Enable access';
+    $('revokeAll').hidden = !connected;
     $('bridgeButton').disabled = locked || !on;
-    $('bridgeButton').classList.toggle('end',connected);
-    $('clientMode').disabled = locked || connected;
+
+    $('clientMode').disabled = locked;
     $('autosubmit').disabled = locked;
     $('mic').disabled = locked || handsfree;
     $('submit').disabled = locked || (listening && !handsfree);
@@ -100,6 +100,7 @@ const studio = (() => {
     revision++;
     stream = watcher = {};
     handsfree = connected = changing = false;
+    renderGrants([]);
     queued = null;
     lastIssue = '';
     clearImage();
@@ -211,11 +212,57 @@ const studio = (() => {
       if (!enabled) $('autosubmit').checked = false;
     });
   };
+  function hideGrant() {
+    $('grantSecret').value = '';
+    $('pairOnce').hidden = true;
+  }
+  $('hideGrant').onclick = hideGrant;
+  window.addEventListener('pagehide',hideGrant);
+  $('copyGrant').onclick = async () => {
+    try { await navigator.clipboard.writeText($('grantSecret').value); hideGrant(); }
+    catch { message('Clipboard unavailable. Allow clipboard access or revoke this grant.'); }
+  };
+  async function revoke(id) {
+    hideGrant();
+    try {
+      await api(id ? 'revoke' : 'connect', id ? {id} : {enabled:false});
+      if (!id) queued = null;
+    } catch (err) { message(err.message); }
+  }
+  $('revokeAll').onclick = () => revoke();
+  function renderGrants(grants) {
+    const list = $('grantList');
+    if (!grants.length) hideGrant();
+    for (const item of [...list.children]) {
+      if (!grants.some(g => g.ID === item.dataset.id)) item.remove();
+    }
+    for (const g of grants) {
+      let row = [...list.children].find(x => x.dataset.id === g.ID);
+      if (!row) {
+        row = document.createElement('li');
+        row.dataset.id = g.ID;
+        const button = document.createElement('button');
+        button.textContent = 'Revoke '+g.Name;
+        button.onclick = () => revoke(g.ID);
+        row.append(document.createElement('span'),button);
+        list.append(row);
+      }
+      const rights = [g.Observe && 'images',g.Actions && 'requests ('+g.Mode+')','own results'].filter(Boolean);
+      const last = g.Last.startsWith('0001') ? 'unused' : time(g.Last);
+      const label = g.Name+' (unverified) · '+g.Window+' · '+rights.join(', ')+' · Last activity '+last+' · Expires '+time(g.Expires);
+      if (row.firstChild.textContent !== label) row.firstChild.textContent = label;
+    }
+  }
   $('bridgeButton').onclick = () => {
-    const enabled = !connected;
-    change('connect',{enabled,id:stream.id,mode:$('clientMode').value,provider,...preferences()},()=>{
-      connected = enabled;
-      if (!enabled) queued=null;
+    hideGrant();
+    change('grant',{id:stream.id,mode:$('clientMode').value,provider,...preferences(),
+      text:$('grantName').value.trim(),observe:$('grantImages').checked,actions:$('grantActions').checked},pair=>{
+      connected = true;
+      $('grantSecret').value = JSON.stringify(pair);
+      $('pairOnce').hidden = false;
+      $('grantName').value = '';
+      $('grantImages').checked = $('grantActions').checked = false;
+      $('copyGrant').focus();
     });
   };
   $('compact').onclick = () => {
@@ -241,7 +288,8 @@ const studio = (() => {
     finally { if (version===generation){busy=false;updateControls();} }
   }
   function sync(data,current) {
-    if (data.client) queued=data.client;
+    if (data.client) queued={...data.client, name:data.clientName};
+    if (queued && data.reviewPending === false && queued.review.phase !== "done") queued = null;
     if (changing || !current) return;
     if (data.stream) {
       const prev=stream;
@@ -265,6 +313,7 @@ const studio = (() => {
     }
     handsfree=!!data.handsfree;
     connected=!!data.mcp;
+    renderGrants(data.grants || []);
     watcher=data.watch || {};
     if (watcher.result && watcher.result!==$('insight').textContent) {
       $('insight').textContent = watcher.result;
