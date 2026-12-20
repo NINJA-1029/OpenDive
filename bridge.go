@@ -241,7 +241,7 @@ func (s *service) bridge(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		result = toolResponse{Error: err.Error()}
 	}
-	if !s.link.authorized(key) && input.Tool != "opendive_stop" {
+	if (!s.link.authorized(key) || !s.access.read().MCP || s.access != nil && !s.safeScreen()) && input.Tool != "opendive_stop" {
 		http.Error(w, "Disconnected", 403)
 		return
 	}
@@ -249,6 +249,9 @@ func (s *service) bridge(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 func (s *service) tool(ctx context.Context, key string, input toolCall) (any, []byte, error) {
+	if input.Tool != "opendive_stop" && (!s.access.read().MCP || s.access != nil && !s.safeScreen()) {
+		return nil, nil, needAccess
+	}
 	if err := validateMCPTool(input.Tool, input.Args); err != nil {
 		return nil, nil, err
 	}
