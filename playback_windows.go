@@ -21,6 +21,7 @@ $reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::A
 $writer=[Console]::OpenStandardOutput()
 $voice=[System.Speech.Synthesis.SpeechSynthesizer]::new()
 try {
+    if ($env:OD_VOICE) { $voice.SelectVoice($env:OD_VOICE) }
     while ($null -ne ($line=$reader.ReadLine())) {
         $text=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))
         $voice.Speak([string]$text)
@@ -69,6 +70,7 @@ func (p *voicePlayer) start() error {
 	}
 	path := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
 	cmd := exec.CommandContext(p.parent, path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", p.script)
+	cmd.Env = speechEnv(choices())
 	cmd.Dir = filepath.Dir(path)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.WaitDelay = time.Second
@@ -112,8 +114,8 @@ func (p *voicePlayer) play(ctx context.Context, text string) error {
 	// Interrupt even a blocking Speak call. A cancelled worker is never reused.
 	proc := p.cmd.Process
 	stop := context.AfterFunc(ctx, func() { _ = proc.Kill() })
-	chars := []rune(strings.TrimSpace(text))
-	line := base64.StdEncoding.EncodeToString([]byte(string(chars[:min(len(chars), 500)]))) + "\n"
+
+	line := base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(text))) + "\n"
 	_, err := io.WriteString(p.input, line)
 	var ack [1]byte
 	if err == nil {
