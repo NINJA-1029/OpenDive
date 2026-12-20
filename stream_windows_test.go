@@ -136,12 +136,34 @@ func TestCaptureSubprocess(t *testing.T) {
 	os.Exit(0)
 }
 
+// K32GetProcessMemoryInfo returns PROCESS_MEMORY_COUNTERS_EX. Sample the
+// parent after Wait so a new child cannot hide a retained process handle.
+func captureResources(t *testing.T) (uint32, uintptr) {
+	t.Helper()
+	var handles uint32
+	var mem struct {
+		size, faults uint32
+		counters     [9]uintptr
+	}
+	mem.size = uint32(unsafe.Sizeof(mem))
+	self := ^uintptr(0)
+	if ok, _, err := winCore.NewProc("GetProcessHandleCount").Call(self, uintptr(unsafe.Pointer(&handles))); ok == 0 {
+		t.Fatal(err)
+	}
+	if ok, _, err := winCore.NewProc("K32GetProcessMemoryInfo").Call(self, uintptr(unsafe.Pointer(&mem)), uintptr(mem.size)); ok == 0 {
+		t.Fatal(err)
+	}
+	return handles, mem.counters[8]
+}
+
 func TestRepeatedCaptureRecovery(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 5 {
+	var baselineHandles uint32
+	var baselineBytes uintptr
+	for cycle := range 6 {
 		ready := filepath.Join(t.TempDir(), "started")
 		ctx, cancel := context.WithCancel(t.Context())
 		result := make(chan error, 1)
@@ -164,9 +186,18 @@ func TestRepeatedCaptureRecovery(t *testing.T) {
 		if err := <-result; !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
+		since := time.Now()
 		b, err := runFrame(t.Context(), exe, []string{"-test.run=^TestCaptureSubprocess$", "--", "frame-B"}, nil)
 		if err != nil || string(b) != "B" || len(captureSlot) != 0 {
 			t.Fatal(string(b), err)
+		}
+		handles, private := captureResources(t)
+		t.Logf("cycle %d, B ready in %v, handles %d, private bytes %d", cycle, time.Since(since), handles, private)
+		if cycle == 0 {
+			baselineHandles, baselineBytes = handles, private
+		}
+		if handles > baselineHandles+8 || private > baselineBytes+32<<20 {
+			t.Fatal("resources grew beyond the fixture budget")
 		}
 	}
 }
