@@ -204,7 +204,13 @@ function page(name='console') {
   if (name==='live' && !offline) refresh();
   if (name==='activity') studio.resetTasks();
 }
-for (const nav of ['console','activity','live']) $(nav).onclick = () => page(nav);
+for (const nav of ['console','activity','live']) $(nav).onclick = () => {
+  page(nav);
+  if (nav === 'console') {
+    if (!$('review').hidden) $('review').focus();
+    else (voiceActive ? $('assistant') : goal).focus();
+  } else $(nav+'Heading').focus();
+};
 $('running').onclick = () => {if (!busy && !pending) page('live');};
 $('clear').onclick = async () => {
   $('entries').replaceChildren();
@@ -401,13 +407,19 @@ function populateSettings() {
   configureVendor(true);
   announce('settingsFeedback',preferenceWarning);
 }
+let settingsOpener;
 $('settings').onclick = () => {
+  settingsOpener = document.activeElement;
   populateSettings();
   for (const section of settings.querySelectorAll('details')) section.open=false;
   settings.showModal();
 };
 $('cancel').onclick = () => settings.close();
 settings.onclose = () => {
+  $('safeReport').value = '';
+  $('reportPreview').hidden = true;
+  announce('reportStatus','');
+  if (!offline && document.activeElement === document.body && settingsOpener?.isConnected) settingsOpener.focus();
   invalidateCheck();
   $('secret').value = '';
   $('instructions').value = '';
@@ -555,8 +567,10 @@ async function inspectImage(source,point,version) {
 
 async function display(data,version) {
   const {phase, label, detail, image, round, ticket} = data;
-  const context = [client ? 'MCP request' : '',target.value ? target.selectedOptions[0].text : '',mode(),round ? 'Step '+round : ''].filter(Boolean).join(' · ');
-  const result = [label, detail].filter(Boolean).join('\n');
+  const context = [client ? 'MCP request · '+(client.name || 'Client')+' (unverified)' : '',target.value ? target.selectedOptions[0].text : '',mode(),round ? 'Step '+round : ''].filter(Boolean).join(' · ');
+  const position = data.point ? 'Target at '+data.point.x/10+'% from the left and '+data.point.y/10+'% from the top of the selected window.' : '';
+  const result = [label, detail, position].filter(Boolean).join('\n');
+  $('capture').setAttribute('aria-label', [context, label, position].filter(Boolean).join('. ') || 'Selected window');
   if (phase === 'done') {
     reveal(phase,mode() === 'preview' ? 'Preview' : 'Result',context,result);
     if (image) await inspectImage(image,data.point,version);
@@ -617,7 +631,7 @@ async function dismissReview() {
   const version = ++generation;
   busy = true;
   updateControls();
-  try { await api('dismiss'); if(version===generation) {cancelLocal(); ready();} }
+  try { await api('dismiss'); if(version===generation) {cancelLocal(); ready(); goal.focus();} }
   catch(error) { if(version===generation){cancelLocal(); fault(error);} }
 }
 function cancelLocal(all=false) {
@@ -639,7 +653,7 @@ function stop() {
 $('stop').onclick = stop;
 $('dismiss').onclick = () => { if (busy) stop(); else if(pending) dismissReview(); else { resetCard(); ready(); goal.focus(); } };
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !e.repeat) stop();
+  if (e.key === 'Escape' && !e.repeat && !settings.open) stop();
 });
 $('mic').onclick = async () => {
   $('mic').disabled = true;
@@ -677,6 +691,8 @@ async function poll() {
     if (version !== generation) return;
     const sent = Date.now();
     const data = await api('status',{},4000);
+    if (data.usage) showUsage(data.usage);
+    if (data.version) announce('installedVersion',data.version);
     if (version !== generation) return;
     // A suspended tab may deliver an old response before its timeout fires.
     if (Date.now() - sent > 4000) throw new Error('Expired status');
@@ -695,7 +711,7 @@ async function poll() {
       voiceUI(data.assistant);
       if (voiceActive) status('Voice active · Automatic local commands','busy');
       updateControls();
-      if (stopped) return;
+      if (stopped) { goal.focus(); return; }
     }
     if (review && pending===review && !busy && version===generation && data.reviewPending===false) {
       cancelLocal();
@@ -797,3 +813,96 @@ for (const [id, action] of Object.entries({scanAudio:'list', meterAudio:'meter',
     finally { $(id).disabled = false; }
   };
 }
+
+let currentLimits = '';
+const limitKinds = ['session','minute','daily'];
+function showUsage(u) {
+  $('limitNotice').hidden = !u.warning;
+  announce('limitNotice', u.warning);
+  const saved = JSON.stringify(u.limits);
+  if (currentLimits !== saved) {
+    currentLimits = saved;
+    for (const key of limitKinds) $(key+'Limit').value = u.limits[key];
+  }
+  announce('usageSummary', `Session ${u.session} · Last minute ${u.minute} · Today ${u.daily} · Daily reset ${new Date(u.reset).toLocaleString()}`);
+  const list = $('providerCounts'), text = JSON.stringify(u.providers);
+  if (list.dataset.counts === text) return;
+  list.dataset.counts = text;
+  list.replaceChildren();
+  for (const [vendor,n] of Object.entries(u.providers)) {
+    const row = document.createElement('li');
+    row.textContent = `${vendor} this session · ${n.Text} text · ${n.Image} image`;
+    list.append(row);
+  }
+}
+for (const op of ['saveLimits','resetSession','resetDaily']) {
+  $(op).onclick = async () => {
+    const limits = {};
+    if (op === 'saveLimits') {
+      for (const key of limitKinds) {
+        const field = $(key+'Limit');
+        if (!field.reportValidity() || !field.value) return field.focus();
+        limits[key] = Number(field.value);
+      }
+    } else if (!confirm($(op).textContent+'? This cannot change your provider bill.')) return;
+    try {
+      await api(op === 'saveLimits' ? 'limits' : op,{limits});
+      announce('limitResult','Request counters updated.');
+    } catch (error) { announce('limitResult',error.message); }
+  };
+}
+
+$('makeReport').onclick = async () => {
+  try {
+    const {report} = await api('report',{},5000);
+    if (!settings.open) return;
+    $('safeReport').value = report;
+    $('reportPreview').hidden = false;
+    $('safeReport').focus();
+    announce('reportStatus','Report ready for review.');
+  } catch { announce('reportStatus','Run OpenDive.exe --diagnostics to inspect local components.'); }
+};
+$('copyReport').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('safeReport').value);
+    announce('reportStatus','Report copied.');
+  } catch { announce('reportStatus','Select the preview text and press Ctrl+C to copy.'); }
+};
+
+let releaseTag = '';
+function clearRelease() {
+  releaseTag = '';
+  $('stageRelease').hidden = true;
+  $('releaseNotes').textContent = '';
+  announce('releaseStatus','');
+}
+$('allowPreview').onchange = clearRelease;
+for (const op of ['checkRelease','stageRelease']) {
+  $(op).onclick = async () => {
+    const preview = $('allowPreview'), staging = op === 'stageRelease';
+    if (!staging) clearRelease();
+    preview.disabled = $('checkRelease').disabled = $('stageRelease').disabled = true;
+    announce('releaseStatus',staging ? 'Verifying the Windows package…' : 'Checking GitHub…');
+    try {
+      const r = await api(op,{enabled:preview.checked,id:releaseTag},95000);
+      if (staging) {
+        $('stageRelease').hidden = true;
+        $('exitForUpdate').hidden = false;
+        announce('releaseStatus','Verified in OpenDive-'+releaseTag+'. Stop and exit before opening the new executable.');
+      } else {
+        releaseTag = r.Latest;
+        $('releaseNotes').textContent = r.Notes;
+        $('stageRelease').hidden = !r.CanStage;
+        announce('releaseStatus',[r.Channel,r.Latest,r.Status].filter(Boolean).join(' · '));
+      }
+    } catch (err) { announce('releaseStatus',err.message); }
+    finally { preview.disabled = $('checkRelease').disabled = $('stageRelease').disabled = false; }
+  };
+}
+$('exitForUpdate').onclick = async () => {
+  try {
+    await api('stop',{},6000);
+    await api('quit',{},6000);
+    window.close();
+  } catch { announce('releaseStatus','Confirm OpenDive has exited before opening the new version.'); }
+};
