@@ -59,10 +59,10 @@ const studio = (() => {
     $('stageTitle').textContent = on ? 'Connecting to window…' : 'No screen shared';
     $('stageDetail').textContent = on ? stream.title : 'Choose a window to preview it here.';
     const vendor = names[provider.vendor];
-    $('sharing').textContent = [
+    announce('sharing', [
       watching ? 'Sharing changed frames with '+vendor+'.' : '',
       connected ? 'MCP clients can read the live window.' : ''
-    ].filter(Boolean).join(' ') || 'Frames stay on this device until you enable sharing.';
+    ].filter(Boolean).join(' ') || 'Frames stay on this device until you enable sharing.');
     setBadge('watchBadge',watching,(watcher.count || 0)+' / 60');
     setBadge('bridgeBadge',connected);
     setBadge('voiceBadge',handsfree);
@@ -311,10 +311,8 @@ $('adjust').ontoggle=async ()=>{
   } catch (error) {status(error.message,'error');}
 };
 $('wav').onclick=()=>{
+  $('wav').focus();
   $('prefs').requestSubmit();
-  if (settings.open) return;
-  page();
-  $('wavFile').click();
 };
 $('wavFile').onchange=async ()=>{
   const file=$('wavFile').files[0];

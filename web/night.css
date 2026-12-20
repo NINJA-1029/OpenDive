@@ -114,3 +114,9 @@ dialog::backdrop {background:#03050baf;backdrop-filter:blur(8px)}
   .hero {padding-bottom:20px}
   .hero p {font-size:13px}
 }
+
+#prefs #testProvider,.prefsActions {margin-top:16px}
+#prefs .prefsActions {flex-wrap:wrap}
+#prefs .prefsActions button {margin:0;flex:1 1 auto;width:auto}
+#settingsFeedback:empty,#connectionFeedback:empty {margin:0}
+#settingsFeedback,#connectionFeedback {color:var(--accent)}
