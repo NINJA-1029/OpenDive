@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -207,41 +208,79 @@ func openBuiltIn(name string) error {
 	return c.Process.Release()
 }
 
-// PrintWindow is synchronous and a stalled application can hold it indefinitely.
-// Keep at most one worker and never substitute desktop pixels for a failed capture.
+// Keep PrintWindow in a disposable process. A blocked system call cannot
+// be cancelled by abandoning a goroutine. Wait for exit before releasing the gate.
 var captureSlot = make(chan struct{}, 1)
 
-func capture(ctx context.Context, id string) ([]byte, error) {
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+type frameRequest struct {
+	ID        string
+	Selection *Window
+}
+
+func init() {
+	if len(os.Args) != 2 || os.Args[1] != "--render-selected-window" {
+		return
 	}
+	initDesktop()
+	var req frameRequest
+	if json.NewDecoder(os.Stdin).Decode(&req) != nil {
+		os.Exit(1)
+	}
+	ctx := context.Background()
+	if req.Selection != nil {
+		ctx = context.WithValue(ctx, captureSelection{}, *req.Selection)
+	}
+	frame, err := renderWindow(ctx, req.ID)
+	if err != nil {
+		os.Exit(1)
+	}
+	if _, err = os.Stdout.Write(frame); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func capture(ctx context.Context, id string) ([]byte, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	req := frameRequest{ID: id}
+	if w, ok := ctx.Value(captureSelection{}).(Window); ok {
+		req.Selection = &w
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	return runFrame(ctx, exe, []string{"--render-selected-window"}, data)
+}
+
+func runFrame(ctx context.Context, exe string, args []string, data []byte) ([]byte, error) {
 	select {
 	case captureSlot <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-time.After(500 * time.Millisecond):
-		// A cancelled PrintWindow call can finish on its worker after the
-		// original caller has gone away. Let that worker yield its slot.
-		return nil, errors.New("previous window capture is still busy")
+		return nil, errors.New("capture recovering — retry the selected window or use local commands")
 	}
-	type response struct {
-		jpeg []byte
-		err  error
-	}
-	done := make(chan response, 1)
-	go func() {
-		b, e := renderWindow(ctx, id)
-		<-captureSlot
-		done <- response{b, e}
-	}()
-	select {
-	case <-ctx.Done():
+	defer func() { <-captureSlot }()
+	worker, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(worker, exe, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	cmd.Stdin = bytes.NewReader(data)
+	frame, err := cmd.Output()
+	if ctx.Err() != nil {
 		return nil, ctx.Err()
-	case <-time.After(5 * time.Second):
-		return nil, errors.New("window did not respond to capture")
-	case r := <-done:
-		return r.jpeg, r.err
 	}
+	if worker.Err() != nil {
+		return nil, errors.New("capture timed out and reset — select another window or use local commands")
+	}
+	if err != nil || len(frame) == 0 {
+		return nil, staleWindow
+	}
+	return frame, nil
 }
 
 type dibHeader struct {

@@ -28,10 +28,13 @@ try {
     $pack = $packs | Where-Object { $_.Culture.Name -eq [cultureinfo]::CurrentUICulture.Name } | Select-Object -First 1
     if (!$pack) { $pack = $packs | Where-Object { $_.Culture.TwoLetterISOLanguageName -eq 'en' } | Select-Object -First 1 }
     if (!$pack) { $pack = $packs[0] }
+    if ($env:OD_LANGUAGE) { $pack=$packs | Where-Object { $_.Culture.Name -eq $env:OD_LANGUAGE } | Select-Object -First 1
+        if (!$pack) { exit 11 }
+    }
     $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($pack)
     $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
     $fail = 12
-    $engine.SetInputToDefaultAudioDevice()
+    ` + connectInput + `
     $result = $engine.Recognize([TimeSpan]::FromSeconds(8))
     if (!$result -or !$result.Text) { exit 13 }
     $bytes = [Text.Encoding]::UTF8.GetBytes($result.Text)
@@ -49,12 +52,16 @@ const replyScript = speechSetup + readSpeechText + `
 $voice = $null
 try {
     $voice = [System.Speech.Synthesis.SpeechSynthesizer]::new()
+    if ($env:OD_VOICE) { $voice.SelectVoice($env:OD_VOICE) }
     $voice.Speak([string]$plain)
 } catch { exit 14 }
 finally { if ($voice) { $voice.Dispose() } }
 `
 
 func voiceProcess(ctx context.Context, script, input string) (string, error) {
+	return voiceProcessWith(ctx, script, input, choices())
+}
+func voiceProcessWith(ctx context.Context, script, input string, p speechOptions) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -69,9 +76,27 @@ func voiceProcess(ctx context.Context, script, input string) (string, error) {
 	cmd := exec.CommandContext(ctx, path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Dir = filepath.Dir(path)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+	cmd.Env = speechEnv(p)
 	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
+	var out []byte
+	var err error
+	if script == dictateScript && p.Mic != "" {
+		cmd.Stdin = nil
+		var buf strings.Builder
+		cmd.Stdout = &buf
+		finish, e := startRecognizer(ctx, cmd, p)
+		if e != nil {
+			return "", e
+		}
+		err = cmd.Wait()
+		if e = finish(); e != nil && ctx.Err() == nil {
+			return "", e
+		}
+		out = []byte(buf.String())
+	} else {
+		out, err = cmd.Output()
+	}
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", errors.New("voice timed out. Try a shorter phrase or type your request")
@@ -116,7 +141,8 @@ func speak(ctx context.Context, text string) error {
 		return nil
 	}
 	if len(r) > 500 {
-		r = r[:500]
+		part, _ := replySegment(string(r), false)
+		r = []rune(part)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()

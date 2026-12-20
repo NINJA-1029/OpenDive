@@ -41,6 +41,14 @@ A short pause groups local command fragments. Keep the cue and your question in 
 
 **Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Typing, navigation and scrolling check the foreground window and focused control from speech onset. A missing speech-start event or a detected change of window, process or edit field cancels targeted input. Keep focus steady until the command completes. App launches and media commands work independently of the focused app. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
 
+### Voice setup and corrections
+
+Open **Settings → Voice & floating island → Refresh devices**. Choose a microphone, recognition language and reply voice, then select **Apply devices now**. Choices last for this run. A named microphone must have a unique Windows device name. If it disappears, reconnect it or explicitly select another input. The input check shows a one-second peak. Playback uses a fixed local phrase. Neither test sends audio to a provider. Recognition language affects dictation. Commands remain in English.
+
+- Choose spoken, short or captions-only replies. Say “quiet” to mute playback, “speak replies” to resume, “repeat” for the current segment or “continue” for the next one. The console shows the whole answer. The island shows status only. Replies expire after 45 seconds.
+- Focus a Notepad text field and say “OpenDive start draft”. Wait for **Drafting**. Speak phrases separately. Try “comma”, “period”, “new paragraph”, “scratch that”, “replace last phrase with Monday” or “literal scratch that”. Say “insert draft” to insert once or “discard” to clear it. Changing focus cancels drafting. If interrupted during insertion, check the document for partial text.
+- Local commands still work during a model outage. Say “retry” only when offered for a current question. A different request or Stop clears that option. Retrying a question sends text only.
+
 ### Spoken questions and privacy
 
 - For conversation, open **Settings** and configure a provider, including a local OpenAI-compatible model if preferred. For any provider, enable **Use this provider for spoken questions**. **Test connection** sends only a synthetic question to the chosen provider. Fees may apply. API keys, instructions and model consent stay in memory. Changing the provider, key, model ID or local endpoint clears voice consent. Only action speed and automatic minimization are saved as general preferences. **Reset preferences** clears them and disconnects the model. Tray and sign-in preferences are separate. A local server may forward requests. Choose a model that can return JSON.
@@ -76,6 +84,8 @@ Use the selector under the text box. The window picker opens for modes that may 
 Use one command at a time. Coordinates range from 0 to 1000 across the entire window, including the frame. The center is 500 500. Scroll accepts 1 through 12 notches. Typing supports one line up to 1,000 Unicode characters. Check the effect of shortcuts in the target app.
 
 ## Dictation and Live
+
+Each selected-window capture runs in one disposable process with a five-second timeout. Cancellation terminates the helper. A new request waits up to 500 ms for the slot and then has its own five-second budget, plus Windows process teardown. If recovery is still in progress, retry the selected window. OpenDive never substitutes desktop pixels. On Windows, run `go test -v -run TestRepeatedCaptureRecovery` to log recovery time, parent handles and private bytes for each cycle.
 
 In **Live**, start a selected window stream at 1–5 FPS. A detected title change stops capture and clears the frame. Refresh and select the window again to resume. Pages and tabs with the same title can still change content. Keep private material out of a shared window. Watch with AI can share changed frames automatically up to 60 times per run. Enabling MCP lets trusted clients read the shared window and request actions through `OpenDive.exe mcp`. Pairing temporarily writes a token in the user cache under `OpenDive/session.json`. Disconnect to revoke it. Wake-word dictation in Live requires “OpenDive” before each command.
 

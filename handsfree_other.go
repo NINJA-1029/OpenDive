@@ -4,6 +4,7 @@ package main
 
 import "context"
 
+func speechSettings(context.Context, request) (any, error) { return nil, unavailable }
 func continuousSpeech(ctx context.Context, _ func(string)) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

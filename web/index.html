@@ -221,6 +221,22 @@
       <p id="offlineHint">Try “open Calculator” or “scroll down”. No API key needed.</p>
       <details id="voiceSettings">
         <summary>Voice &amp; floating island</summary>
+        <p>Choose devices for this run. Recognition affects dictation. Voice commands are in English.</p>
+        <button type="button" id="scanAudio">Refresh devices</button>
+        <label>Microphone<select id="Mic"><option value="">System default</option></select></label>
+        <button type="button" id="meterAudio">Check input for one second</button>
+        <meter id="peak" max="32768" value="0" aria-label="Peak input level"></meter>
+        <label>Recognition language<select id="Language"><option value="">System default</option></select></label>
+        <label>Reply voice<select id="Voice"><option value="">System default</option></select></label>
+        <button type="button" id="testAudio">Test playback</button>
+        <button type="button" id="applyAudio">Apply devices now</button>
+        <p role="status" id="audioResult"></p>
+        <p>In Notepad, say “OpenDive start draft”. Say “scratch that”, “replace last phrase with …”, “new paragraph”, “comma”, “period”, “literal …”, “insert draft” or “discard”. Keep focus in the same editor.</p>
+        <label>Continuous replies<select id="replyMode">
+          <option value="spoken">Spoken</option><option value="captions">Captions only</option>
+          <option value="short">Short spoken answer</option>
+        </select></label>
+        <p>Say “quiet” to mute, “speak replies” to resume, “continue” for more, or “repeat” to replay. Full text stays in the console for up to 45 seconds.</p>
         <label class="check"><input type="checkbox" id="autoFloat" checked>Minimize to the island when listening starts</label>
         <label class="check"><input type="checkbox" id="speak">Speak console replies aloud</label>
         <p>Voice commands run automatically, even in Preview. Say “OpenDive” before typing or asking a model. Anyone nearby can speak. Say “stop listening” or press Esc to stop.</p>

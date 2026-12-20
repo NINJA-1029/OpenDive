@@ -5,10 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"os"
+
 	"os/exec"
 	"path/filepath"
-	"strconv"
+
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +24,7 @@ try {
     $default=$installed | Where-Object { $_.Culture.Name -eq [cultureinfo]::CurrentUICulture.Name } | Select-Object -First 1
     if (!$default) { $default=$installed | Where-Object { $_.Culture.TwoLetterISOLanguageName -eq 'en' } | Select-Object -First 1 }
     if (!$default) { $default=$installed | Select-Object -First 1 }
+    if ($env:OD_LANGUAGE) { $default=$installed | Where-Object { $_.Culture.Name -eq $env:OD_LANGUAGE } | Select-Object -First 1 }
     if (!$default) { exit 11 }
     $engine=[System.Speech.Recognition.SpeechRecognitionEngine]::new($default)
     $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
@@ -42,7 +43,7 @@ finally { if ($engine) { $engine.Dispose() } }
 const continuousScript = desktopRecognizer + `
     $parentProcess=[Diagnostics.Process]::GetProcessById([int]$env:OPENDIVE_PARENT)
     $writer=[Console]::OpenStandardOutput()
-    $engine.SetInputToDefaultAudioDevice()
+` + connectInput + `
     while (!$parentProcess.HasExited) {
         $r=$engine.Recognize([TimeSpan]::FromSeconds(2))
         if ($r -and $r.Text) {
@@ -96,7 +97,7 @@ func desktopWorker(ctx context.Context, script string) (*exec.Cmd, error) {
 	}
 	path := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
 	cmd := exec.CommandContext(ctx, path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.Env = append(os.Environ(), "OPENDIVE_PARENT="+strconv.Itoa(os.Getpid()))
+
 	cmd.Dir = filepath.Dir(path)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.WaitDelay = time.Second
@@ -112,7 +113,8 @@ func readPhrases(ctx context.Context, script string, onPhrase func(string)) erro
 	if err != nil {
 		return errors.New("could not start the speech pipe")
 	}
-	if err := cmd.Start(); err != nil {
+	finish, err := startRecognizer(ctx, cmd, choices())
+	if err != nil {
 		return errors.New("could not start Windows PowerShell for local speech recognition")
 	}
 	lines := bufio.NewScanner(out)
@@ -133,6 +135,9 @@ func readPhrases(ctx context.Context, script string, onPhrase func(string)) erro
 		_ = cmd.Process.Kill()
 	}
 	err = cmd.Wait()
+	if problem := finish(); problem != nil && ctx.Err() == nil {
+		return problem
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -183,7 +188,7 @@ public static class OpenDiveEvents {
 
 const conversationScript = desktopRecognizer + speechEvents + `
     $parentProcess=[Diagnostics.Process]::GetProcessById([int]$env:OPENDIVE_PARENT)
-    $engine.SetInputToDefaultAudioDevice()
+` + connectInput + `
     [OpenDiveEvents]::Attach($engine)
     [OpenDiveEvents]::Emit("ready","")
     $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)

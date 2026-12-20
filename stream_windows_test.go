@@ -3,7 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -113,4 +117,126 @@ func testStreamLoss(t *testing.T, change string) {
 		time.Sleep(3 * time.Millisecond)
 	}
 	t.Fatal("no capture progress", s.Status())
+}
+
+func TestCaptureSubprocess(t *testing.T) {
+	if len(os.Args) < 2 {
+		return
+	}
+	switch os.Args[len(os.Args)-1] {
+	case "stall-A":
+		if err := os.WriteFile(os.Args[len(os.Args)-2], []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(10 * time.Second)
+		os.Stdout.WriteString("late A")
+	case "frame-B":
+		os.Stdout.WriteString("B")
+	default:
+		return
+	}
+	os.Exit(0)
+}
+
+// K32GetProcessMemoryInfo returns PROCESS_MEMORY_COUNTERS_EX. Sample the
+// parent after Wait so a new child cannot hide a retained process handle.
+func captureResources(t *testing.T) (uint32, uintptr) {
+	t.Helper()
+	var handles uint32
+	var mem struct {
+		size, faults uint32
+		counters     [9]uintptr
+	}
+	mem.size = uint32(unsafe.Sizeof(mem))
+	self := ^uintptr(0)
+	if ok, _, err := winCore.NewProc("GetProcessHandleCount").Call(self, uintptr(unsafe.Pointer(&handles))); ok == 0 {
+		t.Fatal(err)
+	}
+	if ok, _, err := winCore.NewProc("K32GetProcessMemoryInfo").Call(self, uintptr(unsafe.Pointer(&mem)), uintptr(mem.size)); ok == 0 {
+		t.Fatal(err)
+	}
+	return handles, mem.counters[8]
+}
+
+func TestRepeatedCaptureRecovery(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Other Windows tests create GUI threads and asynchronous workers.
+	// Measure only this fixture in a fresh process with a warmed runtime.
+	if os.Args[len(os.Args)-1] != "isolated-recovery" {
+		cmd := exec.CommandContext(t.Context(), exe, "-test.v", "-test.run=^TestRepeatedCaptureRecovery$", "--", "isolated-recovery")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	const warmup = 6
+	var baselineHandles uint32
+	var baselineBytes uintptr
+	for cycle := range warmup + 24 {
+		ready := filepath.Join(t.TempDir(), "started")
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := runFrame(ctx, exe, []string{"-test.run=^TestCaptureSubprocess$", "--", ready, "stall-A"}, nil)
+			result <- err
+		}()
+		start := time.Now()
+		var pid int
+		for {
+			data, err := os.ReadFile(ready)
+			if err == nil && len(data) > 0 {
+				pid, err = strconv.Atoi(string(data))
+				if err != nil {
+					cancel()
+					t.Fatal(err)
+				}
+				break
+			}
+			if time.Since(start) > 4*time.Second {
+				cancel()
+				t.Fatal("A did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		process, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(pid))
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		since := time.Now()
+		cancel()
+		stopped, waitErr := syscall.WaitForSingleObject(process, 1500)
+		syscall.CloseHandle(process)
+		if waitErr != nil || stopped != syscall.WAIT_OBJECT_0 {
+			t.Fatal("stalled helper still running", stopped, waitErr)
+		}
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		b, err := runFrame(t.Context(), exe, []string{"-test.run=^TestCaptureSubprocess$", "--", "frame-B"}, nil)
+		if err != nil || string(b) != "B" || len(captureSlot) != 0 {
+			t.Fatal(string(b), err)
+		}
+		elapsed := time.Since(since)
+		if elapsed > 5500*time.Millisecond {
+			t.Fatal("recovery exceeded bound", elapsed)
+		}
+		if cycle < warmup {
+			continue
+		}
+		runtime.GC()
+		handles, private := captureResources(t)
+		t.Logf("cycle %d, B ready in %v, handles %d, private bytes %d", cycle-warmup, elapsed, handles, private)
+		if cycle == warmup {
+			baselineHandles, baselineBytes = handles, private
+		}
+		if handles > baselineHandles+16 || private > baselineBytes+32<<20 {
+			t.Fatal("resources grew beyond the fixture budget")
+		}
+	}
 }
