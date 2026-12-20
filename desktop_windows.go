@@ -213,6 +213,7 @@ func openBuiltIn(name string) error {
 var captureSlot = make(chan struct{}, 1)
 
 type frameRequest struct {
+	Mask      []int
 	ID        string
 	Selection *Window
 }
@@ -230,7 +231,7 @@ func init() {
 	if req.Selection != nil {
 		ctx = context.WithValue(ctx, captureSelection{}, *req.Selection)
 	}
-	frame, err := renderWindow(ctx, req.ID)
+	frame, err := renderWindow(context.WithValue(ctx, maskKey{}, req.Mask), req.ID)
 	if err != nil {
 		os.Exit(1)
 	}
@@ -246,6 +247,7 @@ func capture(ctx context.Context, id string) ([]byte, error) {
 		return nil, err
 	}
 	req := frameRequest{ID: id}
+	req.Mask, _ = ctx.Value(maskKey{}).([]int)
 	if w, ok := ctx.Value(captureSelection{}).(Window); ok {
 		req.Selection = &w
 	}
@@ -367,6 +369,15 @@ func renderWindow(ctx context.Context, id string) ([]byte, error) {
 	}
 	if !varied {
 		return nil, fail
+	}
+	if mask, enabled := ctx.Value(maskKey{}).([]int); enabled {
+		if err := protectImage(ctx, img, mask); err != nil {
+			return nil, err
+		}
+		fresh, err := lookupWindow(id)
+		if err != nil || fresh.Window != t.Window || fresh.area != t.area {
+			return nil, staleWindow
+		}
 	}
 	var out bytes.Buffer
 	if e := jpeg.Encode(&out, img, &jpeg.Options{Quality: 87}); e != nil {
