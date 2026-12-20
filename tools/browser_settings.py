@@ -28,6 +28,41 @@ def check_settings(page):
         expect(dialog).to_be_hidden()
         expect(settings).to_be_focused()
 
+    # Keyboard-only navigation, offline preview and dismissal at a narrow
+    # logical viewport equivalent to 200% zoom on a 780px-wide window.
+    page.set_viewport_size({"width": 390, "height": 420})
+    page.emulate_media(forced_colors="active")
+    page.locator("#console").focus()
+    page.keyboard.press("Tab")
+    expect(page.locator("#live")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#liveHeading")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(settings).to_be_focused()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Escape")
+    expect(settings).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#activity")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#activityHeading")).to_be_focused()
+    for _ in range(4):
+        page.keyboard.press("Shift+Tab")
+    expect(page.locator("#console")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("textbox", name="Command", exact=True)).to_be_focused()
+    page.keyboard.type("click 250 750")
+    page.keyboard.press("Enter")
+    expect(page.locator("#review")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="Dismiss", exact=True)).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#prompt")).to_be_focused()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.emulate_media(forced_colors="none")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    print("PASS keyboard page order, forced colors, preview and return to command")
+
     # Intercept the diagnostic at the app boundary. CI must never reach a model.
     requests = []
     marker = "synthetic-fixture-only"
