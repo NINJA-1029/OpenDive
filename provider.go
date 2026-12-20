@@ -163,7 +163,10 @@ func voiceAnswer(ctx context.Context, p Provider, q, prior string) (string, erro
 		}
 		a, err = sendModel(ctx, p, req)
 	}
-	if err != nil || a.Kind != "done" || validate(a, true) != nil {
+	if err != nil {
+		return "", err
+	}
+	if a.Kind != "done" || validate(a, true) != nil {
 		return "", errVisionReply
 	}
 	return strings.TrimSpace(a.Text), nil
@@ -263,12 +266,12 @@ func sendModel(ctx context.Context, p Provider, req *http.Request) (Action, erro
 		if ctx.Err() != nil {
 			return Action{}, ctx.Err()
 		}
-		return Action{}, errors.New("Vision request failed or timed out. Check the server and network")
+		return Action{}, &providerProblem{message: "Model offline. Check the server or network.", retry: true}
 	}
 	defer resp.Body.Close()
 	// Never echo HTTP diagnostics, headers or a rejected model response into the UI.
 	if resp.StatusCode != http.StatusOK {
-		return Action{}, fmt.Errorf("Vision provider returned HTTP %d. Check the model, API key and quota", resp.StatusCode)
+		return Action{}, httpProblem(resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 	const limit = 1 << 20
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -432,4 +435,55 @@ func readVisionAction(raw string) (Action, error) {
 		}
 	}
 	return a, nil
+}
+
+// Only fixed text and a parsed time cross the provider boundary. The
+// conversation owns the retry. No timer sends a request or repeats input.
+type providerProblem struct {
+	message string
+	retry   bool
+	after   time.Time
+}
+
+func (p *providerProblem) Error() string { return p.message }
+
+func httpProblem(code int, delay string) *providerProblem {
+	p := &providerProblem{retry: true}
+	switch code {
+	case 401, 403:
+		p.message = "Access denied. Check sign-in and API key."
+		p.retry = false
+	case 404:
+		p.message = "Model unavailable. Check the model name and endpoint."
+		p.retry = false
+	case 429:
+		p.message = "Rate or quota limit. Check usage or wait."
+	case 408, 504:
+		p.message = "Model timed out. Check the connection."
+	default:
+		p.message = "Model service unavailable. Check the server."
+		p.retry = code >= 500
+	}
+	if seconds, err := strconv.ParseUint(delay, 10, 32); err == nil {
+		p.after = time.Now().Add(time.Duration(seconds) * time.Second)
+	} else if when, err := http.ParseTime(delay); err == nil {
+		p.after = when
+	}
+	return p
+}
+
+func classifyProblem(err error) *providerProblem {
+	var p *providerProblem
+	switch {
+	case errors.As(err, &p):
+		return p
+	case errors.Is(err, context.DeadlineExceeded):
+		return httpProblem(408, "")
+	case errors.Is(err, errVisionReply):
+		return &providerProblem{message: "Invalid model reply. Check the model format.", retry: true}
+	case errors.Is(err, errCodexUnavailable), errors.Is(err, errCodexFailure):
+		return &providerProblem{message: "Check Codex sign-in and model access."}
+	default:
+		return &providerProblem{message: modelErrorReply}
+	}
 }
