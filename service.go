@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,6 +124,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	health        atomic.Pointer[healthSample]
 	probeCancel   context.CancelFunc // protected by startMu
 	trayAvailable atomic.Bool
 	closeToTray   atomic.Bool
@@ -204,6 +206,8 @@ func (s *service) status() any {
 	v := map[string]any{"listening": a.listening, "transcript": a.transcript, "voiceError": a.problem, "stopped": a.stopped}
 	a.transcript, a.problem, a.stopped = "", "", false
 	a.mu.Unlock()
+	v["version"] = installedVersion()
+	v["usage"] = usage.view()
 	v["trayAvailable"] = s.trayAvailable.Load()
 	v["closeToTray"] = s.closeToTray.Load()
 	v["startAtLogin"] = s.startAtLogin.Load()
@@ -214,11 +218,20 @@ func (s *service) status() any {
 	v["watch"] = s.watch.status()
 	v["handsfree"] = s.hands.running()
 	v["mcp"] = s.link.active()
+	v["grants"] = s.link.clients()
 	v["tasks"] = s.activity.list("")
 	s.activity.mu.Lock()
 	v["reviewPending"] = s.activity.ticket != ""
 	if s.activity.review != nil {
 		v["client"] = s.activity.review
+		if len(s.activity.jobs) > 0 {
+			owner := s.activity.jobs[0].owner
+			s.link.mu.Lock()
+			if g := s.link.lookup(owner); g != nil {
+				v["clientName"] = g.Name
+			}
+			s.link.mu.Unlock()
+		}
 		s.activity.review = nil
 	}
 	v["pulse"] = s.activity.pulse
@@ -233,7 +246,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	case "status", "detach", "quit", "tray", "preferences", "savePreferences", "resetPreferences":
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
-	case "speech-settings", "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
+	case "speech-settings", "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect", "grant":
 		epoch := s.stopEpoch.Load()
 		s.startMu.Lock()
 		if op == "assistant" && !r.Enabled {
@@ -256,11 +269,19 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	}
 	if s.assistant.status().Active {
 		switch op {
-		case "speech-settings", "voice", "speak", "stream", "handsfree", "start", "watch", "connect":
+		case "speech-settings", "voice", "speak", "stream", "handsfree", "start", "watch", "connect", "grant":
 			return nil, errors.New("pause the voice assistant first")
 		}
 	}
 	switch op {
+	case "checkRelease":
+		return checkRelease(ctx, r.Enabled)
+	case "stageRelease":
+		return stageRelease(ctx, r)
+	case "report":
+		return map[string]string{"report": s.report(false)}, nil
+	case "limits", "resetSession", "resetDaily":
+		return struct{}{}, usage.configure(op, r.Limits)
 	case "speech-settings":
 		if s.hands.running() || s.audio.workers.pending() != nil {
 			return nil, errors.New("stop voice input and playback first")
@@ -372,6 +393,13 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		s.watch.stop()
 	case "handsfree":
 		s.handsFree(r.Enabled)
+	case "grant":
+		return s.issueGrant(r, false)
+	case "revoke":
+		if r.ID == "" {
+			return nil, errors.New("select a client")
+		}
+		s.revoke(r.ID, false)
 	case "connect":
 		return struct{}{}, s.connect(r)
 	case "clear":
@@ -459,7 +487,10 @@ func (s *service) handler() http.Handler {
 			enc.Encode(map[string]string{"error": "invalid or oversized request"})
 			return
 		}
-		out, err := s.dispatch(r.Context(), strings.TrimPrefix(r.URL.Path, "/api/"), input)
+		op := strings.TrimPrefix(r.URL.Path, "/api/")
+		started := time.Now()
+		out, err := s.dispatch(r.Context(), op, input)
+		s.recordHealth(op, err, time.Since(started))
 		if err != nil {
 			w.WriteHeader(400)
 			enc.Encode(map[string]string{"error": err.Error()})
@@ -511,6 +542,7 @@ func (s *service) monitor() {
 			was = down
 			s.app.expire()
 			s.expireTask()
+			s.revoke("", true)
 			if !s.stream.Status().Active && (s.link.active() || s.watch.status().Active) {
 				s.disconnect()
 				s.watch.stop()
@@ -523,6 +555,10 @@ func (s *service) monitor() {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--diagnostics" {
+		showError((&service{}).report(false))
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		if err := runMCP(context.Background(), os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -539,6 +575,11 @@ func main() {
 		return
 	}
 	defer release()
+	if dir, err := os.UserConfigDir(); err == nil {
+		usage.load(dir)
+	} else {
+		usage.unavailable = true
+	}
 	initDesktop()
 	sock, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -563,7 +604,7 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--tray" && s.trayAvailable.Load() && s.startAtLogin.Load() {
 		s.resident.Store(true)
 	} else if err := s.openConsole(); err != nil {
-		showError("OpenDive could not open a browser. Install Microsoft Edge or set a default browser.")
+		showError("OpenDive could not open a browser. Install Edge or set a default browser.\n\n" + s.report(true))
 		cancel()
 	}
 	go s.island.run(ctx, s)
@@ -586,4 +627,58 @@ func main() {
 	defer finish()
 	_ = server.Shutdown(drain)
 	_ = waitForVoiceStop(drain, done, s.audio.workers.pending())
+}
+
+// A diagnostic is a snapshot of explicitly allowed fields. No request, error
+// string, device label or activity entry is ever serialized into this report.
+type components struct {
+	Build                             uint32
+	Input, Output, PowerShell, Speech bool
+}
+
+var inspectComponents = func() components { return components{} }
+
+type healthSample struct{ Code, Duration string }
+
+func (s *service) recordHealth(op string, err error, elapsed time.Duration) {
+	var code string
+	switch op {
+	case "voice", "speak", "assistant", "speech-settings", "handsfree":
+		code = "AUDIO"
+	case "stream", "watch":
+		code = "CAPTURE"
+	case "testProvider":
+		code = "PROVIDER"
+	case "start", "advance", "switch", "steer":
+		code = "TASK"
+	default:
+		return
+	}
+	if err == nil {
+		code += "_OK"
+	} else if errors.Is(err, context.Canceled) {
+		code += "_CANCELLED"
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		code += "_TIMEOUT"
+	} else {
+		code += "_FAILED"
+	}
+	bucket := "under 1 s"
+	if elapsed >= 10*time.Second {
+		bucket = "10 s or more"
+	} else if elapsed >= time.Second {
+		bucket = "1–10 s"
+	}
+	s.health.Store(&healthSample{code, bucket})
+}
+func (s *service) report(browserFailed bool) string {
+	c := inspectComponents()
+	code, timing := "NO_SAMPLE", "unavailable"
+	if h := s.health.Load(); h != nil {
+		code, timing = h.Code, h.Duration
+	}
+	if browserFailed {
+		code, timing = "BROWSER_START_FAILED", "unavailable"
+	}
+	return fmt.Sprintf("OpenDive %s\nPlatform %s/%s · OS build %d\nInput present %t · output present %t\nPowerShell present %t · speech assembly present %t\nLast operation %s · duration %s\nCapture error %t · Watch error %t", mcpIdentity()["version"], runtime.GOOS, runtime.GOARCH, c.Build, c.Input, c.Output, c.PowerShell, c.Speech, code, timing, s.stream.Status().Error != "", s.watch.status().Error != "")
 }

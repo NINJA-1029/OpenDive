@@ -257,10 +257,13 @@ func planVision(ctx context.Context, p Provider, goal string, jpeg []byte, histo
 	if err != nil {
 		return Action{}, err
 	}
-	return sendModel(ctx, p, req)
+	return sendModel(ctx, p, req, true)
 }
 
-func sendModel(ctx context.Context, p Provider, req *http.Request) (Action, error) {
+func sendModel(ctx context.Context, p Provider, req *http.Request, image ...bool) (Action, error) {
+	if err := usage.reserve(ctx, p.Vendor, len(image) > 0 && image[0]); err != nil {
+		return Action{}, err
+	}
 	resp, err := visionHTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

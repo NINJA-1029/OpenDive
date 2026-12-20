@@ -120,3 +120,30 @@ dialog::backdrop {background:#03050baf;backdrop-filter:blur(8px)}
 #prefs .prefsActions button {margin:0;flex:1 1 auto;width:auto}
 #settingsFeedback:empty,#connectionFeedback:empty {margin:0}
 #settingsFeedback,#connectionFeedback {color:var(--accent)}
+
+/* Keep keyboard position visible in reviews and in system color themes. */
+:focus-visible, #review:focus, #liveHeading:focus, #activityHeading:focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  scroll-margin-block: 5rem;
+}
+#grantList, #usageSummary, #providerCounts, #limitNotice {overflow-wrap:anywhere}
+#grantList li {margin-block:12px}
+#grantList button {margin-top:6px}
+body.idle:has(#limitNotice:not([hidden])) footer {display:block !important}
+footer .bar {flex-wrap:wrap}
+#limitNotice {flex:1 1 12rem}
+@media(max-width:520px) {
+  #review, #prefs, .panel, .row > * {min-width:0}
+  #decisions, .captureTools, .prefsActions, #review .top {flex-wrap:wrap}
+  #prefs button, .panel button {white-space:normal;overflow-wrap:anywhere}
+  #prefs select, #prefs input {max-width:100%}
+}
+@media(forced-colors:active) {
+  button, input, select, textarea, summary, #review, dialog, .panel {border:1px solid ButtonText}
+  :focus-visible, #review:focus, #liveHeading:focus, #activityHeading:focus {outline:3px solid Highlight !important}
+  button:disabled {color:GrayText;border-color:GrayText}
+  [aria-current=page], [aria-pressed=true] {text-decoration:underline}
+  .caption, label, #scope, #status, #voiceHintMain {color:CanvasText}
+  #wave {display:none}
+}

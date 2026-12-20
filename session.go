@@ -14,6 +14,9 @@ import (
 )
 
 type request struct {
+	Observe      bool     `json:"observe"`
+	Actions      bool     `json:"actions"`
+	Limits       ceilings `json:"limits"`
 	AutoFloat    bool     `json:"autoFloat"`
 	CloseToTray  bool     `json:"closeToTray"`
 	StartAtLogin bool     `json:"startAtLogin"`

@@ -45,3 +45,30 @@ func showError(message string) {
 	body, _ := syscall.UTF16PtrFromString(message)
 	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), 16)
 }
+
+func init() {
+	inspectComponents = func() components {
+		var c components
+		var version struct {
+			Size, Major, Minor, Build, Platform uint32
+			ServicePack                         [128]uint16
+		}
+		version.Size = uint32(unsafe.Sizeof(version))
+		if status, _, _ := syscall.NewLazyDLL("ntdll.dll").NewProc("RtlGetVersion").Call(uintptr(unsafe.Pointer(&version))); status == 0 {
+			c.Build = version.Build
+		}
+		if api, err := audioAPI(); err == nil {
+			defer syscall.FreeLibrary(syscall.Handle(api.Handle()))
+			in, _, _ := api.NewProc("waveInGetNumDevs").Call()
+			out, _, _ := api.NewProc("waveOutGetNumDevs").Call()
+			c.Input, c.Output = in > 0, out > 0
+		}
+		if dir, err := speechSystemDir(); err == nil {
+			_, err = os.Stat(filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe"))
+			c.PowerShell = err == nil
+			matches, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), "Microsoft.NET", "assembly", "GAC_MSIL", "System.Speech", "*", "System.Speech.dll"))
+			c.Speech = len(matches) > 0
+		}
+		return c
+	}
+}

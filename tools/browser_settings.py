@@ -28,6 +28,73 @@ def check_settings(page):
         expect(dialog).to_be_hidden()
         expect(settings).to_be_focused()
 
+    # Keyboard-only navigation, offline preview and dismissal at a narrow
+    # logical viewport equivalent to 200% zoom on a 780px-wide window.
+    page.set_viewport_size({"width": 390, "height": 420})
+    page.emulate_media(forced_colors="active")
+    page.locator("#console").focus()
+    page.keyboard.press("Tab")
+    expect(page.locator("#live")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#liveHeading")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(settings).to_be_focused()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Escape")
+    expect(settings).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#activity")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#activityHeading")).to_be_focused()
+    for _ in range(4):
+        page.keyboard.press("Shift+Tab")
+    expect(page.locator("#console")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("textbox", name="Command", exact=True)).to_be_focused()
+    page.keyboard.type("click 250 750")
+    page.keyboard.press("Enter")
+    expect(page.locator("#review")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="Dismiss", exact=True)).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#prompt")).to_be_focused()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.emulate_media(forced_colors="none")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    print("PASS keyboard page order, forced colors, preview and return to command")
+
+    # Inspect only synthetic values. A release check must require a button
+    # press, and notes returned by GitHub remain plain text.
+    checks = []
+    def releases(route):
+        checks.append(route.request.post_data_json)
+        route.fulfill(json={"Latest": "v2.0.0", "Channel": "Stable", "Notes": "<b>fixture</b>",
+                            "CanStage": False, "Status": "Missing signature"})
+    page.route("**/api/checkRelease", releases)
+    try:
+        settings.press("Enter")
+        page.locator("#budgetPanel summary").press("Enter")
+        expect(page.locator("#usageSummary")).to_contain_text("Daily reset")
+        page.fill("#dailyLimit", "50")
+        page.locator("#saveLimits").press("Enter")
+        expect(page.locator("#limitResult")).to_contain_text("updated")
+        page.locator("#supportPanel summary").press("Enter")
+        page.locator("#makeReport").press("Enter")
+        expect(page.locator("#safeReport")).to_be_focused()
+        report = page.input_value("#safeReport")
+        assert "OS build" in report and "127.0.0.1" not in report
+        page.locator("#updatesPanel summary").press("Enter")
+        assert not checks
+        page.locator("#checkRelease").press("Enter")
+        expect(page.locator("#releaseNotes")).to_have_text("<b>fixture</b>")
+        assert not checks[0]["enabled"] and page.is_hidden("#stageRelease")
+        page.keyboard.press("Escape")
+        expect(settings).to_be_focused()
+        expect(page.locator("#safeReport")).to_have_value("")
+    finally:
+        page.unroute("**/api/checkRelease", releases)
+    print("PASS budget settings, local report preview and opt-in release check")
+
     # Intercept the diagnostic at the app boundary. CI must never reach a model.
     requests = []
     marker = "synthetic-fixture-only"
