@@ -698,7 +698,7 @@ func (v *conversation) loop() string {
 			forgetReply()
 			current, pending = pending, ""
 			expire()
-			if privateTurn(v.providerKey, prior, current) {
+			if screenIntent(current) == "" && privateTurn(v.providerKey, prior, current) {
 				forget()
 				current, echo = "private", ""
 			}
@@ -1034,7 +1034,10 @@ func (v *conversation) loop() string {
 				}
 				// A second recognition result replaces a cued phrase. Appending
 				// uncued fragments could leak a bystander into a model request.
-				if privateTurn(v.providerKey, pending, e.text) || privateTurn(v.providerKey, prior, e.text) {
+				if screenIntent(e.text) != "" {
+					forget()
+					pending = e.text
+				} else if privateTurn(v.providerKey, pending, e.text) || privateTurn(v.providerKey, prior, e.text) {
 					forget()
 					pending, echo = "private", ""
 				} else if pending != "private" {
