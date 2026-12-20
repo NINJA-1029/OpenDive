@@ -189,7 +189,15 @@ func stageVerified(ctx context.Context, root, tag string, data, signature []byte
 	if err != nil || len(z.File) != 4 {
 		return untrustedUpdate
 	}
-	allowed := map[string]bool{"OpenDive.exe": true, "README.md": true, "Go-LICENSE.txt": true, "SHA256SUMS.txt": true}
+	// Index archive entries for lookup only. Output paths come exclusively
+	// from the package layout below, even for a correctly signed archive.
+	entries := make(map[string]*zip.File, len(z.File))
+	for _, entry := range z.File {
+		if entries[entry.Name] != nil {
+			return untrustedUpdate
+		}
+		entries[entry.Name] = entry
+	}
 	dest := filepath.Join(root, "OpenDive-"+tag)
 	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 		return cannotStage
@@ -200,15 +208,16 @@ func stageVerified(ctx context.Context, root, tag string, data, signature []byte
 	}
 	defer os.RemoveAll(tmp)
 	var total uint64
-	for _, f := range z.File {
+	for _, name := range []string{"OpenDive.exe", "README.md", "Go-LICENSE.txt", "SHA256SUMS.txt"} {
+		f := entries[name]
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !allowed[f.Name] || !f.Mode().IsRegular() || f.UncompressedSize64 == 0 || f.UncompressedSize64 > archiveLimit-total {
+		if f == nil || !f.Mode().IsRegular() || f.UncompressedSize64 == 0 || f.UncompressedSize64 > archiveLimit-total {
 			return untrustedUpdate
 		}
 		total += f.UncompressedSize64
-		delete(allowed, f.Name)
+
 		input, err := f.Open()
 		if err != nil {
 			return untrustedUpdate
@@ -218,10 +227,10 @@ func stageVerified(ctx context.Context, root, tag string, data, signature []byte
 		if err != nil || len(content) != int(f.UncompressedSize64) {
 			return untrustedUpdate
 		}
-		if f.Name == "OpenDive.exe" && !bytes.HasPrefix(content, []byte("MZ")) {
+		if name == "OpenDive.exe" && !bytes.HasPrefix(content, []byte("MZ")) {
 			return untrustedUpdate
 		}
-		if os.WriteFile(filepath.Join(tmp, f.Name), content, 0600) != nil {
+		if os.WriteFile(filepath.Join(tmp, name), content, 0600) != nil {
 			return cannotStage
 		}
 	}
