@@ -70,12 +70,12 @@
           </div>
         </div>
       </form>
-      <section id="review" tabindex="-1" hidden>
+      <section id="review" tabindex="-1" aria-labelledby="step" aria-describedby="scope prose" hidden>
         <div class="row top"><h2 id="step"></h2><button id="dismiss" data-icon="x" aria-label="Dismiss"></button></div>
         <p id="scope"></p>
         <div id="prose"></div>
         <div id="inspection" hidden>
-          <div id="viewport" tabindex="0" aria-label="Window image">
+          <div id="viewport" role="region" tabindex="0" aria-label="Window image" aria-describedby="imageSize">
             <canvas id="capture" role="img" aria-label="Selected window"></canvas>
           </div>
           <div class="row top">
@@ -95,7 +95,7 @@
     </section>
     <section id="studio" hidden>
       <div class="row top">
-        <h1>Live window</h1>
+        <h1 id="liveHeading" tabindex="-1">Live window</h1>
         <button id="compact" data-icon="compact" aria-pressed="false">Compact</button>
       </div>
       <div id="liveGrid">
@@ -154,26 +154,36 @@
           </details>
           <details class="panel" id="bridgePanel">
             <summary class="row top"><h2 data-icon="link">MCP clients</h2><span id="bridgeBadge" class="tag">Off</span></summary>
-            <p id="bridgeHint">Allow connected clients to see live frames and task results, and request actions. Only enable this for trusted clients.</p>
+            <p id="bridgeHint">Labels are unverified. Each grant lasts 30 minutes and includes only its own task results. Use a separate grant for each trusted client.</p>
+            <label>Client label<input id="grantName" maxlength="60" autocomplete="off"></label>
+            <label class="check"><input type="checkbox" id="grantImages">View shared images</label>
+            <label class="check"><input type="checkbox" id="grantActions">Request actions under desktop review rules</label>
             <label for="clientMode">Client mode</label>
             <select id="clientMode"><option value="preview">Preview</option><option value="guide">Guide</option><option value="drive">Drive</option><option value="background">Background</option></select>
-            <button id="bridgeButton">Enable access</button>
+            <button id="bridgeButton">Create grant</button>
+            <button id="revokeAll" hidden>Revoke all</button>
+            <div id="pairOnce" hidden>
+              <label>Private OPENDIVE_MCP_GRANT value<input id="grantSecret" type="password" readonly autocomplete="off"></label>
+              <button id="copyGrant">Copy once and hide</button><button id="hideGrant">Hide</button>
+            </div>
+            <ul id="grantList"></ul>
             <details>
               <summary>Connect a client</summary>
-              <p>Set the server command to the full path of <code>OpenDive.exe</code> and the argument to <code>mcp</code>. Keep this app open while connected.</p>
+              <p>Set the server command to the full path of <code>OpenDive.exe</code> and the argument to <code>mcp</code>. Set OPENDIVE_MCP_GRANT in that client’s environment only. Keep the value private. Anyone holding it can use the grant. Without image permission only local commands are available.</p>
             </details>
           </details>
         </div>
       </div>
     </section>
     <section id="log" hidden>
-      <div class="row top"><h1>Activity</h1><button id="clear" data-icon="trash">Clear history</button></div>
+      <div class="row top"><h1 id="activityHeading" tabindex="-1">Activity</h1><button id="clear" data-icon="trash">Clear history</button></div>
       <p>Only this session. Quitting OpenDive clears your history.</p>
       <ol id="entries"></ol>
     </section>
   </main>
   <footer>
     <div class="bar">
+      <span id="limitNotice" role="status" hidden></span>
       <span class="led" aria-hidden="true"></span><span role="status" id="status">Connecting…</span>
       <button id="running" hidden aria-label="View live connections"></button>
       <button id="stop" aria-keyshortcuts="Escape" data-icon="stop" title="Stop all active work">Stop <kbd>Esc</kbd></button>
@@ -219,6 +229,19 @@
         <p>Review screenshots before sharing. Live can send changed frames automatically.</p>
       </div>
       <p id="offlineHint">Try “open Calculator” or “scroll down”. No API key needed.</p>
+      <details id="budgetPanel">
+        <summary>Model request limits</summary>
+        <p>Shared by all providers, Voice, Console, connection tests and Watch. Each dispatch counts, including retries and failures. Local controls and captures are free. These local counts are estimates, separate from provider quotas and billing.</p>
+        <p>Zero means unlimited. Session and rolling minute counts restart with the app. Daily usage persists until local midnight.</p>
+        <label>Session<input type="number" min="0" max="1000000" id="sessionLimit"></label>
+        <label>Rolling minute<input type="number" min="0" max="1000000" id="minuteLimit"></label>
+        <label>Daily<input type="number" min="0" max="1000000" id="dailyLimit"></label>
+        <button type="button" id="saveLimits">Apply limits</button>
+        <button type="button" id="resetSession">Reset session count</button>
+        <button type="button" id="resetDaily">Reset daily count</button>
+        <p id="usageSummary"></p><ul id="providerCounts"></ul>
+        <p role="status" id="limitResult"></p>
+      </details>
       <details id="voiceSettings">
         <summary>Voice &amp; floating island</summary>
         <p>Choose devices for this run. Recognition affects dictation. Voice commands are in English.</p>
@@ -264,6 +287,28 @@
         <label>Whisper API base URL<input type="url" id="whisper" value="http://127.0.0.1:8080/v1" required></label>
         <p>Choose a WAV file to send to the Whisper server on this PC.</p>
         <button type="button" id="wav" data-icon="file">Save and choose WAV</button>
+      </details>
+      <details id="updatesPanel">
+        <summary>Portable updates</summary>
+        <p>Installed <span id="installedVersion"></span> · Stable channel. Only a manual check contacts GitHub. You can keep using this copy offline.</p>
+        <label class="check"><input type="checkbox" id="allowPreview">Also check preview releases</label>
+        <button type="button" id="checkRelease">Check GitHub for updates</button>
+        <p id="releaseStatus" role="status"></p>
+        <p id="releaseNotes"></p>
+        <button type="button" id="stageRelease" hidden>Download and verify in a separate folder</button>
+        <button type="button" id="exitForUpdate" hidden>Stop all work and exit</button>
+        <p>Keep the original folder for rollback. After quitting, open the verified copy manually. Both versions use your saved speed and island settings.</p>
+      </details>
+      <details id="supportPanel">
+        <summary>Troubleshooting</summary>
+        <p>Check Windows microphone permissions and playback devices. For capture, restore the selected window. For model errors, check the provider and request limits.</p>
+        <button type="button" id="makeReport">Preview local report</button>
+        <div id="reportPreview" hidden>
+          <p>Only the text below will be copied. Nothing is sent automatically.</p>
+          <textarea id="safeReport" readonly rows="9" aria-label="Local troubleshooting report"></textarea>
+          <button type="button" id="copyReport">Copy this report</button>
+        </div>
+        <p role="status" id="reportStatus"></p>
       </details>
       <p id="saveHint">OpenDive remembers speed and island behavior. Keys and voice consent last for this session only. Reset clears the AI connection and leaves Windows tray settings unchanged.</p>
       <p id="settingsFeedback" role="status"></p>
