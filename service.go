@@ -214,7 +214,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	case "status", "detach", "quit":
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
-	case "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
+	case "speech-settings", "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect":
 		epoch := s.stopEpoch.Load()
 		s.startMu.Lock()
 		if op == "assistant" && !r.Enabled {
@@ -230,11 +230,35 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 	}
 	if s.assistant.status().Active {
 		switch op {
-		case "voice", "speak", "stream", "handsfree", "start", "watch", "connect":
+		case "speech-settings", "voice", "speak", "stream", "handsfree", "start", "watch", "connect":
 			return nil, errors.New("pause the voice assistant first")
 		}
 	}
 	switch op {
+	case "speech-settings":
+		if s.hands.running() || s.audio.workers.pending() != nil {
+			return nil, errors.New("stop voice input and playback first")
+		}
+		// Release the startup lock before potentially slow OS operations.
+		check, cancel := context.WithCancel(ctx)
+		s.audio.mu.Lock()
+		s.audio.generation++
+		version := s.audio.generation
+		s.audio.cancel = cancel
+		s.audio.mu.Unlock()
+		finish := s.audio.workers.begin()
+		s.startMu.Unlock()
+		defer s.startMu.Lock()
+		defer finish()
+		defer cancel()
+		defer func() {
+			s.audio.mu.Lock()
+			defer s.audio.mu.Unlock()
+			if s.audio.generation == version {
+				s.audio.cancel = nil
+			}
+		}()
+		return speechSettings(check, r)
 	case "assistant":
 		_ = s.island.bind(r.Text)
 		return struct{}{}, s.startAssistant(r)
