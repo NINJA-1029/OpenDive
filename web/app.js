@@ -76,6 +76,7 @@ async function api(route, body={}, timeout=90000, signal) {
 }
 
 let provider = {vendor:'offline', model:'', endpoint:'', key:''};
+let alwaysOnTop = false, requireWake = false, longPause = false;
 let speak = false, replyMode = 'spoken';
 let voiceActive = false, voiceChanging = false, allowCloud = false, autoFloat = true;
 const tag = crypto.randomUUID().replaceAll('-','').slice(0,16);
@@ -129,7 +130,7 @@ $('assistant').onclick=async()=>{
     await new Promise(resolve=>setTimeout(resolve,120));
     if(version!==generation)return;
     const chosen = allowCloud ? provider : {vendor:'offline'};
-    await api('assistant',{mode:replyMode,enabled:true,text:tag,provider:chosen,cloud:allowCloud},5000);
+    await api('assistant',{mode:replyMode,requireWake,longPause,enabled:true,text:tag,provider:chosen,cloud:allowCloud},5000);
     if(version!==generation)return;
     voiceUI({active:true,phase:'Starting'});
     if (autoFloat) await minimizeVoice();
@@ -383,6 +384,10 @@ async function bindConsole() {
 }
 let trayPrefs = {closeToTray:false, startAtLogin:false};
 function syncTray(data) {
+  if (typeof data.alwaysOnTop === 'boolean' && alwaysOnTop !== data.alwaysOnTop) {
+    alwaysOnTop = data.alwaysOnTop;
+    $('alwaysOnTop').checked = alwaysOnTop;
+  }
   if (data.trayAvailable && !bindRequested) bindConsole();
   $('traySettings').hidden = !data.trayAvailable;
   trayPrefs = {closeToTray:!!data.closeToTray, startAtLogin:!!data.startAtLogin};
@@ -398,6 +403,9 @@ function populateSettings() {
   $('closeToTray').checked = trayPrefs.closeToTray;
   $('startAtLogin').checked = trayPrefs.startAtLogin;
   $('vendor').value = provider.vendor;
+  $('alwaysOnTop').checked = alwaysOnTop;
+  $('requireWake').checked = requireWake;
+  $('longPause').checked = longPause;
   $('replyMode').value = replyMode;
   $('speak').checked = speak;
   $('autoFloat').checked = autoFloat;
@@ -438,6 +446,8 @@ $('resetPreferences').onclick = async () => {
     custom = {speed:'balanced',instructions:''};
     speak = allowCloud = false;
     autoFloat = true;
+    alwaysOnTop = requireWake = longPause = false;
+    replyMode = 'spoken';
     whisper = $('whisper').defaultValue;
     populateSettings();
     if (!offline && !voiceActive) {
@@ -463,10 +473,18 @@ $('prefs').onsubmit = async e => {
   const speed = $('speed').value;
   const minimize = $('autoFloat').checked;
   const saveLocal = speed!==custom.speed || minimize!==autoFloat;
-  if (saveTray || saveLocal) {
+  const options = {alwaysOnTop:$('alwaysOnTop').checked,requireWake:$('requireWake').checked,
+    longPause:$('longPause').checked,mode:$('replyMode').value};
+  const saveBar = options.alwaysOnTop!==alwaysOnTop || options.requireWake!==requireWake ||
+    options.longPause!==longPause || options.mode!==replyMode;
+  if (saveTray || saveLocal || saveBar) {
     const version = generation;
     lockPreferences(true);
     try {
+      if (saveBar) {
+        await api('barOptions',options,5000);
+        alwaysOnTop = options.alwaysOnTop;
+      }
       if (saveLocal) {
         await api('savePreferences', {speed,autoFloat:minimize}, 5000);
         custom.speed = speed;
@@ -486,6 +504,8 @@ $('prefs').onsubmit = async e => {
     if (version !== generation || !settings.open) return;
   }
   provider = draftProvider();
+  requireWake = $('requireWake').checked;
+  longPause = $('longPause').checked;
   replyMode = $('replyMode').value;
   speak = $('speak').checked;
   whisper = $('whisper').value.trim();

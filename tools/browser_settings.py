@@ -63,6 +63,21 @@ def check_settings(page):
     page.set_viewport_size({"width": 1280, "height": 800})
     print("PASS keyboard page order, forced colors, preview and return to command")
 
+    settings.press("Enter")
+    page.locator("#voiceSettings summary").press("Enter")
+    for option in ("requireWake", "longPause", "alwaysOnTop"):
+        page.locator("#" + option).check()
+    page.locator("#saveSettings").press("Enter")
+    expect(dialog).to_be_hidden()
+    settings.press("Enter")
+    for option in ("requireWake", "longPause", "alwaysOnTop"):
+        expect(page.locator("#" + option)).to_be_checked()
+    page.locator("#resetPreferences").press("Enter")
+    for option in ("requireWake", "longPause", "alwaysOnTop"):
+        expect(page.locator("#" + option)).not_to_be_checked()
+    page.locator("#cancel").press("Enter")
+    print("PASS session wake, pause and always-on-top controls")
+
     # Inspect only synthetic values. A release check must require a button
     # press, and notes returned by GitHub remain plain text.
     checks = []

@@ -135,7 +135,7 @@ func (s *service) trayAction(action string) {
 			return
 		}
 		// A tray click never restores keys or model consent from a closed page.
-		if err := s.startVoice(request{}, true); err != nil {
+		if err := s.startVoice(request{RequireWake: s.barWake, LongPause: s.barPause, Mode: s.barMode}, true); err != nil {
 			s.activity.mu.Lock()
 			s.activity.pulse = err.Error()
 			s.activity.mu.Unlock()

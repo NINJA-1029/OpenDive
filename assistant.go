@@ -121,7 +121,10 @@ func (d *localDraft) edit(raw, key string) string {
 	return "Draft updated."
 }
 
+type longPauseKey struct{}
+
 type conversation struct {
+	requireWake bool
 	canDraft    func(voiceFocus) bool
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -178,12 +181,16 @@ func (s *service) startVoice(r request, tray bool) error {
 	if (!tray && s.detached.Load()) || s.locked.Load() || s.ctx.Err() != nil {
 		return errors.New("reopen the console first")
 	}
+	if s.barCancel != nil {
+		s.barCancel()
+		s.barCancel = nil
+	}
 	s.audio.halt()
-	ctx, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := context.WithCancel(context.WithValue(s.ctx, longPauseKey{}, r.LongPause))
 	say, playbackDone := newPlayback(ctx)
 	v := &conversation{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}), events: make(chan voiceEvent, 32),
-		canDraft: supportedEditor, replyMode: r.Mode, focus: s.island.voiceFocus, act: voiceAction, say: say, settle: 350 * time.Millisecond,
+		requireWake: r.RequireWake, canDraft: supportedEditor, replyMode: r.Mode, focus: s.island.voiceFocus, act: voiceAction, say: say, settle: 350 * time.Millisecond,
 	}
 	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
 	if p.Vendor != "offline" {
@@ -492,8 +499,21 @@ const followUpWindow = 45 * time.Second
 
 // Only this loop changes the active turn. Cancellation stops the underlying
 // process/request and the sequence check discards late completions as well.
+func barCommand(raw string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+		return ""
+	}
+	if _, ok := wakeCommand(text); !ok {
+		text = "OpenDive " + text
+	}
+	return text
+}
+
 func (v *conversation) loop() string {
 	var seq uint64
+	var nextCue time.Time
+	var editing, waitOnset bool
 	var focus voiceFocus
 
 	var interrupt context.CancelFunc
@@ -676,11 +696,88 @@ func (v *conversation) loop() string {
 				return ""
 			}
 			expire()
+			// A native edit owns the turn until submission or blur. A late
+			// recognizer result needs a fresh onset before it can act.
+			switch e.kind {
+			case "edit", "blur", "typed":
+				editing = e.kind == "edit"
+				waitOnset = true
+				finishEcho()
+				cancel()
+				forgetReply()
+				clearRetry()
+				draft, watchFocus, dropDraftResult = nil, nil, false
+				pending, current, focus = "", "", voiceFocus{}
+				if e.kind != "typed" {
+					set("Listening", "")
+					continue
+				}
+				focus = e.focus
+				pending = barCommand(e.text)
+				if pending == "" {
+					set("Listening", "")
+					continue
+				}
+				set("Finishing", "")
+				arm(v.settle)
+				continue
+			case "start", "partial", "final", "empty", "uncertain", "rejected":
+				if e.kind == "final" && normalizedSpeech(e.text) == "stop listening" {
+					return ""
+				}
+				if editing {
+					continue
+				}
+				if e.kind == "start" {
+					waitOnset = false
+				}
+				if waitOnset {
+					continue
+				}
+			}
 			switch e.kind {
 			case "ready":
 				set("Listening", "")
 			case "error":
 				return e.text
+			case "rejected", "uncertain":
+				focus = voiceFocus{}
+				dropDraftResult = false
+				if draft != nil || phase == "Thinking" || phase == "Speaking" {
+					continue
+				}
+				if modelQuestion(pending) != "" {
+					set("Finishing", "")
+					arm(v.settle)
+					continue
+				}
+				pending = ""
+				disarm()
+				if time.Now().Before(nextCue) {
+					if phase == "Hearing" {
+						set("Listening", "")
+					}
+					continue
+				}
+				nextCue = time.Now().Add(5 * time.Second)
+				cue := "Please try again."
+				if e.kind == "uncertain" {
+					cue = "Not sure. Please repeat."
+				}
+				if mode == "captions" {
+					set("Listening", cue)
+					continue
+				}
+				cancel()
+				echo = echoWords(cue)
+				set("Speaking", cue)
+				ctx, stop := context.WithCancel(v.ctx)
+				interrupt = stop
+				go func(n uint64) {
+					defer stop()
+					_ = v.say(ctx, cue)
+					v.send(voiceEvent{kind: "spoken", text: cue, turn: n})
+				}(seq)
 			case "start", "partial", "final", "empty":
 				// A late result from a discarded editor must never become a model question.
 				if dropDraftResult {
@@ -719,6 +816,10 @@ func (v *conversation) loop() string {
 					continue
 				}
 				if e.kind == "start" {
+					// Detection alone is insufficient to retire a provider response.
+					if phase == "Thinking" && modelQuestion(current) != "" {
+						continue
+					}
 					if phase != "Speaking" {
 						listen()
 					}
@@ -748,7 +849,24 @@ func (v *conversation) loop() string {
 					}
 					continue
 				}
+				if v.requireWake && draft == nil {
+					_, addressed := wakeCommand(e.text)
+					if !addressed && command != "stop" && command != "stop listening" && command != "cancel" && command != "turn off microphone" {
+						if e.kind == "final" {
+							focus = voiceFocus{}
+							if phase == "Hearing" {
+								disarm()
+								pending = ""
+								set("Listening", "Say OpenDive first.")
+							}
+						}
+						continue
+					}
+				}
 				if e.kind == "partial" {
+					if phase == "Thinking" {
+						continue
+					}
 					if phase != "Hearing" {
 						listen()
 					}

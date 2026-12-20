@@ -146,8 +146,6 @@ def main():
         obj.unlink()
     files = [exe]
     for source, name in [(goroot / "LICENSE", "Go-LICENSE.txt"), (ROOT / "README.md", "README.md")]:
-        if name == "README.md" and not source.is_file():
-            continue
         path = DIST / name
         path.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
         files.append(path)
@@ -161,6 +159,10 @@ def main():
             entry.create_system = 0
             entry.external_attr = 0x20
             bundle.writestr(entry, path.read_bytes(), zipfile.ZIP_DEFLATED, compresslevel=9)
+    with zipfile.ZipFile(archive) as bundle:
+        for name, source in [("README.md", ROOT / "README.md"), ("Go-LICENSE.txt", goroot / "LICENSE")]:
+            if bundle.read(name) != source.read_bytes().replace(b"\r\n", b"\n"):
+                raise ValueError(f"Packaged {name} differs from source")
     print(hashes, end="")
     print(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}")
 

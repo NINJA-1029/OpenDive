@@ -124,17 +124,21 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
-	health        atomic.Pointer[healthSample]
-	probeCancel   context.CancelFunc // protected by startMu
-	trayAvailable atomic.Bool
-	closeToTray   atomic.Bool
-	startAtLogin  atomic.Bool
-	locked        atomic.Bool
-	resident      atomic.Bool // A live tray explicitly owns the session while the console is absent.
-	openSettings  atomic.Bool
-	resumeHint    atomic.Bool
-	saveTray      func(bool, bool) error
-	launchUI      func(string) error
+	pinned            atomic.Bool
+	barWake, barPause bool // protected by startMu
+	barMode           string
+	health            atomic.Pointer[healthSample]
+	barCancel         context.CancelFunc // protected by startMu
+	probeCancel       context.CancelFunc // protected by startMu
+	trayAvailable     atomic.Bool
+	closeToTray       atomic.Bool
+	startAtLogin      atomic.Bool
+	locked            atomic.Bool
+	resident          atomic.Bool // A live tray explicitly owns the session while the console is absent.
+	openSettings      atomic.Bool
+	resumeHint        atomic.Bool
+	saveTray          func(bool, bool) error
+	launchUI          func(string) error
 
 	startMu     sync.Mutex
 	stopEpoch   atomic.Uint64
@@ -166,6 +170,10 @@ func (s *service) stop(key bool) <-chan struct{} {
 // Reject starts already queued while this stop was in progress.
 func (s *service) stopLocked(key bool) <-chan struct{} {
 	defer s.stopEpoch.Add(1)
+	if s.barCancel != nil {
+		s.barCancel()
+		s.barCancel = nil
+	}
 	if s.probeCancel != nil {
 		s.probeCancel()
 	}
@@ -208,6 +216,7 @@ func (s *service) status() any {
 	a.mu.Unlock()
 	v["version"] = installedVersion()
 	v["usage"] = usage.view()
+	v["alwaysOnTop"] = s.pinned.Load()
 	v["trayAvailable"] = s.trayAvailable.Load()
 	v["closeToTray"] = s.closeToTray.Load()
 	v["startAtLogin"] = s.startAtLogin.Load()
@@ -243,7 +252,7 @@ func (s *service) status() any {
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
 	// Take a consistent snapshot across starts, shutdown and controller renewals.
 	switch op {
-	case "status", "detach", "quit", "tray", "preferences", "savePreferences", "resetPreferences":
+	case "status", "detach", "quit", "tray", "barOptions", "preferences", "savePreferences", "resetPreferences":
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
 	case "speech-settings", "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect", "grant":
@@ -306,12 +315,28 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 			}
 		}()
 		return speechSettings(check, r)
+	case "barOptions":
+		if s.detached.Load() || s.expired(time.Now()) {
+			return nil, errors.New("reopen the console to change the bar")
+		}
+		switch r.Mode {
+		case "", "spoken", "short", "captions":
+		default:
+			return nil, errors.New("invalid voice reply mode")
+		}
+		s.pinned.Store(r.AlwaysOnTop)
+		s.barWake, s.barPause, s.barMode = r.RequireWake, r.LongPause, r.Mode
+		return struct{}{}, nil
 	case "preferences", "savePreferences", "resetPreferences":
 		if op != "preferences" && (s.detached.Load() || s.expired(time.Now())) {
 			return nil, errors.New("reopen the console to change preferences")
 		}
-		if op == "resetPreferences" && s.probeCancel != nil {
-			s.probeCancel()
+		if op == "resetPreferences" {
+			s.pinned.Store(false)
+			s.barWake, s.barPause, s.barMode = false, false, ""
+			if s.probeCancel != nil {
+				s.probeCancel()
+			}
 		}
 		return managePreferences(op, savedPreferences{Speed: r.Speed, AutoFloat: r.AutoFloat})
 	case "testProvider":

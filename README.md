@@ -16,7 +16,12 @@ The interface opens in a Microsoft Edge or Chrome app window. A current default 
 
 ## Continuous assistant
 
-Choose **Start listening** once. The console minimizes into a translucent, always-on-top island on Windows. Wait for **Listening**, then speak normally. Most local commands work directly. Say “OpenDive” before typing or asking a model a question. Click the island to reopen the console. The square ends the session. If spoken questions are enabled, the island shows the provider below the listening state. You can disable automatic minimization in **Settings**. Drag the island between displays. Middle-click or press **Ctrl+Alt+D** to dock it at the top of the current display. **Ctrl+Alt+O** restores the console while the island is visible. Windows may reserve a shortcut for another app. The island respects Windows animation settings.
+Choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
+
+- Focus a supported app and press **Ctrl+Alt+T** or click the command field. Enter submits once and returns focus. Switching apps discards the edit. Tab moves between the field, microphone and Stop. Editing interrupts the previous turn. Try `type hello` in Notepad. Local commands run immediately.
+- While listening with a model enabled, **typed questions also go to the provider shown in the bar**. With the mic off, typed tasks use local commands only. The mic button stops listening or starts offline. Say “stop listening” or use **Esc** to stop. **Ctrl+Alt+O** opens the console.
+- Under **Settings → Voice & floating island**, opt into **Always on top** for this session or press **Ctrl+Alt+P**. Pinning keeps the bar available with capture off. **Ctrl+Alt+H** hides or reveals it without stopping capture. Drag the label or status line between displays. **Ctrl+Alt+D** docks it on the pointer's display.
+- Windows can reserve shortcuts, hide the bar with Show Desktop or keep it on another virtual desktop. Ordinary and borderless windows may permit pinning. Exclusive full-screen apps, protected or elevated surfaces, the lock screen and secure desktop can prevent display or input. OpenDive does not elevate or override those boundaries.
 
 In Settings, enable **Stay in the tray when I close the console** to keep continuous voice and its selected model active after closing the window. Live sharing ends on close. The tray menu shows microphone and sharing status. Choose **Pause all capture** to stop, or **Listen offline** to start without a model. Locking Windows stops capture. Resume explicitly after unlocking. Launch at sign-in is a separate opt-in and always starts with the microphone off. Disable it before moving or removing the executable.
 
@@ -45,7 +50,7 @@ A short pause groups local command fragments. Keep the cue and your question in 
 
 Open **Settings → Voice & floating island → Refresh devices**. Choose a microphone, recognition language and reply voice, then select **Apply devices now**. Choices last for this run. A named microphone must have a unique Windows device name. If it disappears, reconnect it or explicitly select another input. The input check shows a one-second peak. Playback uses a fixed local phrase. Neither test sends audio to a provider. Recognition language affects dictation. Commands remain in English.
 
-- Choose spoken, short or captions-only replies. Say “quiet” to mute playback, “speak replies” to resume, “repeat” for the current segment or “continue” for the next one. The console shows the whole answer. The island shows status only. Replies expire after 45 seconds.
+- Choose spoken, short or captions-only replies. Say “quiet” to mute playback, “speak replies” to resume, “repeat” for the current segment or “continue” for the next one. The console shows the whole answer. The bar shows a brief reply for nine seconds. Replies expire after 45 seconds.
 - Focus a Notepad text field and say “OpenDive start draft”. Wait for **Drafting**. Speak phrases separately. Try “comma”, “period”, “new paragraph”, “scratch that”, “replace last phrase with Monday” or “literal scratch that”. Say “insert draft” to insert once or “discard” to clear it. Changing focus cancels drafting. If interrupted during insertion, check the document for partial text.
 - Local commands still work during a model outage. Say “retry” only when offered for a current question. A different request or Stop clears that option. Retrying a question sends text only.
 
@@ -98,6 +103,28 @@ Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait fo
 3. Check the image and destination before sharing. **Actual size** lets you inspect details. Sending shares the displayed JPEG, your request and prior actions in that task. The selected service may charge for requests. Audio stays on the device.
 4. For a proposed pointer action, inspect the target ring. Verify the exact text, keys or destination before approving any action. Drive and Background take a new local capture before model actions to detect large changes. They offer a new image for review after each step, for up to eight actions. Reviews expire after three minutes.
 
+## Data handling and release terms
+
+| Mode | What goes where | Temporary files and retention | Stop or clear |
+| --- | --- | --- | --- |
+| Offline voice, dictation and playback | Windows desktop speech handles audio locally. Commands can send input to the active app. | Working audio, drafts and context in memory. The target app can save inserted text. | Stop listening, discard drafts and remove unwanted text in the app. |
+| Addressed voice and typed bar questions | With permission, text and recent context go to the selected provider or local model endpoint. | No OpenDive audio file. Provider logs follow its policy. | Say “forget that”, stop listening and turn off spoken questions. |
+| Local transcription | If selected, the local transcription endpoint receives WAV audio. | In-memory request. The server may log, store or forward it. | Stop recording and clear logs at the server. |
+| Console and vision | Local commands stay on-device. Model tasks send prompts and any included capture to the configured service. | Frames and activity in memory. The service controls remote retention. | Stop, clear activity and disconnect the model. |
+| Live and Watch | Selected window frames reach the local console. AI Watch sends sampled frames and instructions to the provider. | Latest frame in memory. Provider policy applies to sends. | Disable Watch and end the stream. |
+| MCP | Granted clients can obtain permitted frames or results and request actions. Model tasks can also send data to the model service. | Grants expire after 30 minutes. Legacy pairing uses %LOCALAPPDATA%/OpenDive/session.json and a pair-*.tmp during setup. Revocation removes the matching file. Clear stale files after quitting. Each client controls its copies. | Revoke the grant, end streaming and clear client configuration and logs. |
+| Codex CLI vision | The CLI receives the prompt and image and can send them to its configured backend. | OpenDive removes its temporary OpenDive-vision-* directory on return. After a crash, check %TEMP% after quitting. CLI and service storage are separate. | Cancel, disconnect and review CLI history and account controls. |
+
+Quit fully from the tray to clear session memory. Reset preferences separately and disable tray startup if enabled. Clear browser site data and clipboard history where needed. Revocation stops future sharing. Ask each recipient about deletion of earlier copies. Manual update checks contact GitHub. Inspect local diagnostic reports before copying them.
+
+### Private reporting and support
+
+This is a preview. A supported-version policy and private reporting channel await maintainer approval. Until one is published, withhold sensitive details. Public issues should contain only a sanitized symptom, build number and synthetic examples. Omit private data, reproduction secrets and exploit details.
+
+### Project terms and third-party notices
+
+Project licensing and redistribution terms await the owner's decision. Hold public distribution pending approval. Go-LICENSE.txt covers the bundled Go runtime and standard library only. Windows speech, browser, optional model services and Codex CLI are supplied separately under their respective terms.
+
 ## Limits and privacy
 
 - Settings, API keys and activity are kept in session memory. The optional Codex CLI vision integration uses a temporary image file. OpenDive writes no task log. Do not share your local session URL. The browser and your chosen provider have their own storage policies.
@@ -135,6 +162,8 @@ Open **Settings → Troubleshooting → Preview local report**. Inspect the enti
 Leave out screenshots, private text, device names, paths, session links, tokens and credentials.
 
 ## Portable updates and rollback
+
+In the repository, complete the [Windows pilot record](https://github.com/NINJA-1029/OpenDive/blob/main/WINDOWS-PILOT.md). Before publishing, review [data handling, reporting and project terms](#data-handling-and-release-terms). Confirm owner approvals, compare the packaged README with this guide and verify SHA256SUMS.txt.
 
 **Settings → Portable updates** shows the installed version. Only the manual check contacts GitHub for release metadata. Stable is the default channel. Preview releases require explicit opt-in. This preview has no pinned publisher key. Release notes may be viewed, but package staging remains disabled until #15 establishes the trusted release source.
 

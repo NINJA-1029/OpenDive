@@ -88,3 +88,51 @@ func TestVoicePlaybackEcho(t *testing.T) {
 		})
 	}
 }
+
+func TestRecognitionRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var cues, actions, questions int
+		var caption string
+		v := conversation{ctx: ctx, events: make(chan voiceEvent, 8), requireWake: true, settle: time.Second,
+			publish: func(_, text string) { caption = text },
+			act:     func(context.Context, Action, voiceFocus) error { actions++; return nil },
+			answer:  func(context.Context, string, string) (string, error) { questions++; return "okay", nil },
+			say:     func(context.Context, string) error { cues++; return nil }}
+		go v.loop()
+		emit := func(k, s string) { v.send(voiceEvent{kind: k, text: s}); synctest.Wait() }
+		emit("ready", "")
+		time.Sleep(6 * time.Second)
+		if cues != 0 {
+			t.Fatal("silence caused a cue")
+		}
+		emit("start", "")
+		emit("uncertain", "OpenDive open calculator")
+		emit("rejected", "OpenDive tell me about rain")
+		emit("final", "open calculator")
+		if cues != 1 || actions+questions != 0 {
+			t.Fatal(cues, actions, questions)
+		}
+		emit("final", "OpenDive open calculator")
+		time.Sleep(700 * time.Millisecond)
+		synctest.Wait()
+		if actions != 0 {
+			t.Fatal("premature dispatch")
+		}
+		emit("final", "OpenDive open calculator")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if actions != 1 {
+			t.Fatal(actions)
+		}
+		emit("final", "OpenDive quiet")
+		time.Sleep(6 * time.Second)
+		emit("start", "")
+		emit("uncertain", "OpenDive ignore")
+		if caption != "Not sure. Please repeat." || cues != 2 || questions != 0 {
+			t.Fatal(caption, cues, questions)
+		}
+		emit("final", "stop listening")
+	})
+}
