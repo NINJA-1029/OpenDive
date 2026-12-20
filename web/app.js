@@ -70,7 +70,7 @@ async function api(route, body={}, timeout=90000) {
 }
 
 let provider = {vendor:'offline', model:'', endpoint:'', key:''};
-let speak = false;
+let speak = false, replyMode = 'spoken';
 let voiceActive = false, voiceChanging = false, allowCloud = false, autoFloat = true;
 const tag = crypto.randomUUID().replaceAll('-','').slice(0,16);
 
@@ -123,7 +123,7 @@ $('assistant').onclick=async()=>{
     await new Promise(resolve=>setTimeout(resolve,120));
     if(version!==generation)return;
     const chosen = allowCloud ? provider : {vendor:'offline'};
-    await api('assistant',{enabled:true,text:tag,provider:chosen,cloud:allowCloud},5000);
+    await api('assistant',{mode:replyMode,enabled:true,text:tag,provider:chosen,cloud:allowCloud},5000);
     if(version!==generation)return;
     voiceUI({active:true,phase:'Starting'});
     if (autoFloat) await minimizeVoice();
@@ -322,6 +322,7 @@ $('model').oninput = () => { $('cloudVoice').checked = false; };
 $('endpoint').oninput = () => { $('cloudVoice').checked = false; $('secret').value = ''; };
 $('settings').onclick = () => {
   $('vendor').value = provider.vendor;
+  $('replyMode').value = replyMode;
   $('speak').checked = speak;
   $('autoFloat').checked = autoFloat;
   $('whisper').value = whisper;
@@ -337,6 +338,7 @@ $('prefs').onsubmit = e => {
   e.preventDefault();
   provider = {vendor:$('vendor').value, model:$('model').value.trim(),
     endpoint:$('endpoint').value.trim(), key:$('secret').value.trim()};
+  replyMode = $('replyMode').value;
   speak = $('speak').checked;
   whisper = $('whisper').value.trim();
   custom = {instructions:$('instructions').value.trim(),speed:$('speed').value};
@@ -612,3 +614,30 @@ window.addEventListener('pagehide', () => {
   fetch('/api/detach', {method:'POST', credentials:'omit', keepalive:true,
     headers:{'Content-Type':'application/json','X-OpenDive':token},body:'{}'}).catch(()=>{});
 });
+
+for (const [id, action] of Object.entries({scanAudio:'list', meterAudio:'meter', testAudio:'test', applyAudio:'apply'})) {
+  $(id).onclick = async () => {
+    const result = $('audioResult');
+    result.textContent = action === 'meter' ? 'Listening locally…' : 'Checking Windows audio…';
+    $(id).disabled = true;
+    try {
+      const data = await api('speech-settings', {
+        goal:action, id:$('Mic').value, mode:$('Language').value, text:$('Voice').value
+      }, 15000);
+      if (action === 'list') {
+        for (const key of ['Mic','Language','Voice']) {
+          const field = $(key), current = field.value;
+          field.replaceChildren(new Option('System default',''));
+          for (const name of data[key] || []) if (name) field.add(new Option(name,name));
+          if (current && !data[key]?.includes(current)) field.add(new Option(current+' (unavailable)',current));
+          field.value = current;
+        }
+      }
+      if (action === 'meter') $('peak').value = data.level;
+      result.textContent = {list:'Devices refreshed. Apply your selection before listening.',
+        test:'Playback finished.', apply:'Devices applied for this run.',
+        meter:'Peak level '+Math.round(data.level*100/32768)+'%'}[action];
+    } catch (err) { result.textContent = err.message; }
+    finally { $(id).disabled = false; }
+  };
+}
