@@ -14,9 +14,24 @@ OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on 
 
 The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. With the default settings, closing the page signals shutdown after a short reload grace period. If the browser crashes, capture stops about 90 seconds after the last successful status check, even if the island is visible. A minimized console can keep running as long as it checks in. If a status check fails, the console shows that microphone and sharing status are unknown. After three consecutive failures it requests a stop and retries until the service confirms capture has ended. The island stop button and Esc work independently of the page. A fully suspended browser may trigger the 90-second safeguard.
 
+## Windows access and screen privacy
+
+Open **Access** or **Settings → Manage Windows access**. Pinning the bar needs no capture or input permission. Choose the smallest scope that fits your task, then select **Allow selected** and retry the task. Cancel leaves the previous grant unchanged. Removing a check and applying stops current work and replaces the grant. Revoke all removes it. Permissions expire after 30 minutes and clear on lock or process exit. A deliberate close to the tray can keep the session running.
+
+- Choose **Use microphone** for speech and **Run commands** for automatic desktop actions. Nearby speech can trigger allowed actions. Observation alone never grants input.
+- Choose **Entire desktop** or individual listed displays. Display snapshots compare local brightness samples only. Use **Take local snapshot** after applying access, or ask “OpenDive, what changed on my screen?” twice. Say “stop sharing” to drop screen access and keep voice. The first snapshot establishes a baseline. Later answers report an approximate change on the first substantially changed display. These samples stay in memory and are never offered to a model or MCP. They cannot describe text, identify apps or plan from the desktop. Recheck the selection after reconnecting a display.
+- For single-window vision choose window access and select the specific window. Configure the model before allowing text and sanitized window images for that destination. Changing the provider requires fresh consent. Each MCP client still needs a separate grant. Review the actual image and destination before sending. Watch and MCP can deliver later frames automatically within their scopes.
+- Add private executable names separated by commas. Detected password controls, private apps and unavailable desktop checks pause access. Close the sensitive surface, review the choices and explicitly allow again. Esc stops all work.
+
+### Masking limits
+
+Window capture covers the top and bottom tenths and the right fifth of the image. An optional extra rectangle uses percentages measured from the upper left, for example **10,20,55,80**. Local Windows OCR supplies word boxes for opaque masking before JPEG encoding, caching or temporary Codex files. Recognition failure suppresses the frame. Masking all detected words can make text-heavy tasks unusable. A compatible installed OCR language and Windows PowerShell are required. Display comparisons omit edge bands, the extra mask and tracked OpenDive surfaces.
+
+Custom controls, brief dialogs, browser forms, small text, unsupported languages, images and moving notifications can escape detection. Coarse changes can also be missed. Keep secrets off shared surfaces and disconnect external clients before private work. Verify with synthetic material on the intended Windows build before relying on the preview.
+
 ## Continuous assistant
 
-Choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
+Grant microphone access, then choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
 
 - Focus a supported app and press **Ctrl+Alt+T** or click the command field. Enter submits once and returns focus. Switching apps discards the edit. Tab moves between the field, microphone and Stop. Editing interrupts the previous turn. Try `type hello` in Notepad. Local commands run immediately.
 - While listening with a model enabled, **typed questions also go to the provider shown in the bar**. With the mic off, typed tasks use local commands only. The mic button stops listening or starts offline. Say “stop listening” or use **Esc** to stop. **Ctrl+Alt+O** opens the console.
@@ -44,7 +59,7 @@ Say or type **help** for local commands. Try “go to top” in a browser or “
 
 A short pause groups local command fragments. Keep the cue and your question in one utterance. A new phrase replaces a pending cued request. Starting another phrase cancels pending work. During playback, the first recognized words that differ from the reply interrupt it. Say “OpenDive” and ask a follow-up within 45 seconds to use recent conversational context. Pausing does not restart the timer. Say “OpenDive, actually describe the sea” to correct a question. Use a headset if the microphone picks up the speakers. Recognition can miss words, including stop commands. Press **Esc** for an immediate local stop. Input already sent cannot be undone.
 
-**Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Voice does not take screenshots, read the clipboard or grant execution to model responses. Typing, navigation and scrolling check the foreground window and focused control from speech onset. A missing speech-start event or a detected change of window, process or edit field cancels targeted input. Keep focus steady until the command completes. App launches and media commands work independently of the focused app. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
+**Voice runs supported commands automatically, even when Console mode says Preview.** Anyone nearby can trigger them. Only explicit screen comparison requests sample selected displays. Voice does not read the clipboard or grant execution to model responses. Typing, navigation and scrolling check the foreground window and focused control from speech onset. A missing speech-start event or a detected change of window, process or edit field cancels targeted input. Keep focus steady until the command completes. App launches and media commands work independently of the focused app. Stop voice to use reviewed Console actions, Live sharing or MCP clients.
 
 ### Voice setup and corrections
 
@@ -99,7 +114,7 @@ Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait fo
 ## Screen questions and multistep tasks
 
 1. Choose a provider in **Settings**. Enter an available vision model ID for OpenAI, Anthropic, Google Gemini or OpenRouter and its API key. For a local server choose **Local** and provide an OpenAI-compatible HTTP loopback base such as `http://127.0.0.1:11434/v1` or `http://127.0.0.1:1234/v1`. Load a model that accepts images and emits JSON.
-2. Select a visible window and ask a question such as “Which tab contains the font settings?” Recognized offline commands always take the local path.
+2. Allow window viewing and model sharing in Access. Select a visible window and ask about a visible shape or layout. Recognized offline commands always take the local path.
 3. Check the image and destination before sharing. **Actual size** lets you inspect details. Sending shares the displayed JPEG, your request and prior actions in that task. The selected service may charge for requests. Audio stays on the device.
 4. For a proposed pointer action, inspect the target ring. Verify the exact text, keys or destination before approving any action. Drive and Background take a new local capture before model actions to detect large changes. They offer a new image for review after each step, for up to eight actions. Reviews expire after three minutes.
 
@@ -128,7 +143,7 @@ Project licensing and redistribution terms await the owner's decision. Hold publ
 ## Limits and privacy
 
 - Settings, API keys and activity are kept in session memory. The optional Codex CLI vision integration uses a temporary image file. OpenDive writes no task log. Do not share your local session URL. The browser and your chosen provider have their own storage policies.
-- Screenshots have no automatic redaction. Keep sensitive information out of view. Never ask the assistant to enter passwords or approve payments. Standard password edits are checked before typing. Custom fields and small visual changes may evade detection.
+- Automatic masking can miss sensitive content. Keep sensitive information out of view. Never ask the assistant to enter passwords or approve payments. Standard password edits are checked before typing. Custom fields and small visual changes may evade detection.
 - A live stream captures one selected window. Console vision captures on demand. Minimized, elevated, protected or GPU-rendered apps may be unavailable or produce incomplete images. Refresh and reselect after resizing. A posted message does not prove the target accepted it.
 - Model accuracy varies. Review Console actions and shared images carefully. OpenDive provides no general shell.
 
