@@ -48,9 +48,15 @@ func maskRegions(img *image.RGBA, m []int, words [][4]int) error {
 var protectedPrompt = regexp.MustCompile(`(?i)@|\b(password|passcode|pin|otp|token|secret|bearer|credential|api[ _-]?key|recovery code|account number)\b|[\p{Nd}]{4,}|[a-z0-9_-]{32,}`)
 
 func unsafePrompt(q string, history []Action) bool {
+	if protectedPrompt.MatchString(q) {
+		return true
+	}
 	var b strings.Builder
 	b.WriteString(q)
 	for _, a := range history {
+		if protectedPrompt.MatchString(a.Text) || protectedPrompt.MatchString(a.Key) {
+			return true
+		}
 		b.WriteString(a.Text)
 		b.WriteString(a.Key)
 	}
