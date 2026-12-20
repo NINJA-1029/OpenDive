@@ -59,7 +59,11 @@ func captureHold(ctx context.Context, released <-chan struct{}) ([]byte, error) 
 	format := pcmFormat{encoding: 1, channels: 1, rate: 16000, byteRate: 32000, alignment: 2, bits: 16}
 	var h uintptr
 	badMic := errors.New("check the Windows default microphone and desktop recording permissions")
-	code, _, _ := api.NewProc("waveInOpen").Call(uintptr(unsafe.Pointer(&h)), 0xffffffff, uintptr(unsafe.Pointer(&format)), 0, 0, 0)
+	id, err := inputID(inputs(api), choices().Mic)
+	if err != nil {
+		return nil, err
+	}
+	code, _, _ := api.NewProc("waveInOpen").Call(uintptr(unsafe.Pointer(&h)), id, uintptr(unsafe.Pointer(&format)), 0, 0, 0)
 	if code != 0 {
 		return nil, badMic
 	}
