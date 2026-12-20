@@ -109,8 +109,12 @@ func TestVoiceBargeIn(t *testing.T) {
 		t.Fatal(first.q)
 	}
 	emit("start", "")
-	awaitVoice(t, first.ctx.Done())
+	emit("rejected", "")
+	if first.ctx.Err() != nil {
+		t.Fatal("noise interrupted answer")
+	}
 	emit("final", "OpenDive at noon")
+	awaitVoice(t, first.ctx.Done())
 	second := awaitVoice(t, answers)
 	if second.prior != first.q || second.q != "at noon" {
 		t.Fatal(second)
@@ -500,5 +504,28 @@ func TestVoicePlaybackUnavailable(t *testing.T) {
 	v.send(voiceEvent{kind: "final", text: "OpenDive hello there"})
 	if got := awaitVoice(t, heard); got != "Playback unavailable. Readable." {
 		t.Fatal(got)
+	}
+}
+
+func TestBarTakesOneTurn(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	actions := make(chan Action, 4)
+	done := make(chan string, 1)
+	f := voiceFocus{1, 2, 3, 4, 5}
+	v := conversation{ctx: ctx, events: make(chan voiceEvent, 16), focus: func() voiceFocus { return f },
+		settle: time.Millisecond, replyMode: "captions", publish: func(string, string) {},
+		act: func(_ context.Context, a Action, _ voiceFocus) error { actions <- a; return nil }}
+	go func() { done <- v.loop() }()
+	for _, e := range []voiceEvent{{kind: "edit"}, {kind: "start"}, {kind: "final", text: "open calculator"}, {kind: "typed", text: "type hello", focus: f}, {kind: "final", text: "open notepad"}} {
+		v.send(e)
+	}
+	if a := awaitVoice(t, actions); a.Kind != "type" || a.Text != "hello" {
+		t.Fatal(a)
+	}
+	v.send(voiceEvent{kind: "final", text: "stop listening"})
+	awaitVoice(t, done)
+	if len(actions) != 0 {
+		t.Fatal("duplicate input")
 	}
 }
