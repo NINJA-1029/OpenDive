@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"testing"
@@ -113,4 +115,58 @@ func testStreamLoss(t *testing.T, change string) {
 		time.Sleep(3 * time.Millisecond)
 	}
 	t.Fatal("no capture progress", s.Status())
+}
+
+func TestCaptureSubprocess(t *testing.T) {
+	if len(os.Args) < 2 {
+		return
+	}
+	switch os.Args[len(os.Args)-1] {
+	case "stall-A":
+		if err := os.WriteFile(os.Args[len(os.Args)-2], nil, 0600); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(10 * time.Second)
+		os.Stdout.WriteString("late A")
+	case "frame-B":
+		os.Stdout.WriteString("B")
+	default:
+		return
+	}
+	os.Exit(0)
+}
+
+func TestRepeatedCaptureRecovery(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		ready := filepath.Join(t.TempDir(), "started")
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := runFrame(ctx, exe, []string{"-test.run=^TestCaptureSubprocess$", "--", ready, "stall-A"}, nil)
+			result <- err
+		}()
+		start := time.Now()
+		for {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			if time.Since(start) > 4*time.Second {
+				cancel()
+				t.Fatal("A did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		b, err := runFrame(t.Context(), exe, []string{"-test.run=^TestCaptureSubprocess$", "--", "frame-B"}, nil)
+		if err != nil || string(b) != "B" || len(captureSlot) != 0 {
+			t.Fatal(string(b), err)
+		}
+	}
 }
