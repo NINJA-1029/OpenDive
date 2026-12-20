@@ -63,6 +63,38 @@ def check_settings(page):
     page.set_viewport_size({"width": 1280, "height": 800})
     print("PASS keyboard page order, forced colors, preview and return to command")
 
+    # Inspect only synthetic values. A release check must require a button
+    # press, and notes returned by GitHub remain plain text.
+    checks = []
+    def releases(route):
+        checks.append(route.request.post_data_json)
+        route.fulfill(json={"Latest": "v2.0.0", "Channel": "Stable", "Notes": "<b>fixture</b>",
+                            "CanStage": False, "Status": "Missing signature"})
+    page.route("**/api/checkRelease", releases)
+    try:
+        settings.press("Enter")
+        page.locator("#budgetPanel summary").press("Enter")
+        expect(page.locator("#usageSummary")).to_contain_text("Daily reset")
+        page.fill("#dailyLimit", "50")
+        page.locator("#saveLimits").press("Enter")
+        expect(page.locator("#limitResult")).to_contain_text("updated")
+        page.locator("#supportPanel summary").press("Enter")
+        page.locator("#makeReport").press("Enter")
+        expect(page.locator("#safeReport")).to_be_focused()
+        report = page.input_value("#safeReport")
+        assert "OS build" in report and "127.0.0.1" not in report
+        page.locator("#updatesPanel summary").press("Enter")
+        assert not checks
+        page.locator("#checkRelease").press("Enter")
+        expect(page.locator("#releaseNotes")).to_have_text("<b>fixture</b>")
+        assert not checks[0]["enabled"] and page.is_hidden("#stageRelease")
+        page.keyboard.press("Escape")
+        expect(settings).to_be_focused()
+        expect(page.locator("#safeReport")).to_have_value("")
+    finally:
+        page.unroute("**/api/checkRelease", releases)
+    print("PASS budget settings, local report preview and opt-in release check")
+
     # Intercept the diagnostic at the app boundary. CI must never reach a model.
     requests = []
     marker = "synthetic-fixture-only"
