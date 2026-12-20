@@ -91,6 +91,25 @@ Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait fo
 - A live stream captures one selected window. Console vision captures on demand. Minimized, elevated, protected or GPU-rendered apps may be unavailable or produce incomplete images. Refresh and reselect after resizing. A posted message does not prove the target accepted it.
 - Model accuracy varies. Review Console actions and shared images carefully. OpenDive provides no general shell.
 
+## Merge checks
+
+The required `verify` check waits for every job in the Windows desktop workflow. A failure, skipped job or cancellation prevents a green result. The workflow runs on pull requests, pushes to main, manual dispatch and weekly. The weekly run increases concurrent stream and cancellation stress tests from 5 to 300 repetitions.
+
+- Both Windows runners run native tests and verify executable identity, package checksums and the packaged MCP process. These are server runners. Real audio devices still need a separate Windows test.
+- Linux runs the full suite with the race detector, shuffled tests, focused voice, privacy and provider checks, and CPU and allocation benchmarks. Timing and allocation trends appear in the job summary. Duplicate frame polling must allocate nothing.
+- Chromium exercises the local console, consent settings, outages and recovery. Audio and provider responses are simulated. The browser dependencies in `tools/requirements.txt` are pinned for CPython 3.15 on Linux x64.
+- CodeQL scans Go, JavaScript, Python and workflows. The gate rejects high and critical security findings and error-level results. Gitleaks scans reachable history with redacted output. The single historical exception identifies a synthetic MCP token fixture. New occurrences are still scanned.
+- Dependency review checks pull requests for high or critical vulnerabilities. Govulncheck checks reachable Windows Go code. Dependabot checks Go modules, Actions and browser dependencies weekly after its configuration reaches main.
+
+Run `go test -race ./...` and `go test -run '^$' -bench . -benchmem .` on a development host. Use `go test -v ./...` to distinguish individual cases from their parent suites. For the browser check on Linux x64, use a fresh Python environment and run the following commands from the repository root.
+
+```sh
+python -m pip install --require-hashes --only-binary=:all: -r tools/requirements.txt
+python -m playwright install --only-shell chromium
+go build -o /tmp/opendive .
+python tools/browser_test.py /tmp/opendive
+```
+
 ## Build and verify
 
 The application uses the Go standard library. The release script uses the Python standard library for Win32 resources and packaging. Windows CI uses Go 1.27.5 and Python 3.15.3. The workflow pins each GitHub Action to a release commit and lists its version beside the pin.

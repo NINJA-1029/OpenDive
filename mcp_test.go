@@ -156,7 +156,7 @@ func TestMCPStdioCancellation(t *testing.T) {
 
 func TestMCPHTTP(t *testing.T) {
 	const host = "127.0.0.1:8766"
-	const token = "abcdefghijklmno0123456789pqrstuvwxyz"
+	token := secret()
 	for _, addr := range []string{"0.0.0.0:8766", "localhost:8766", "127.0.0.1:0", "10.0.0.1:8766", "[::]:8766"} {
 		if mcpHTTPConfig(addr, token) == nil {
 			t.Error("accepted address", addr)
