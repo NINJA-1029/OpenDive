@@ -7,8 +7,8 @@ OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on 
 ## Get started
 
 1. Quit any older copy from the Windows tray. Extract the ZIP and run **OpenDive.exe** as a standard user on Windows x64. This preview is unsigned. Check its origin before running.
-2. The small floating bar appears beside the pointer with the microphone off. Drag the cursor icon to move it. Click the field, type `open calculator` and press Enter. Grant local command access when prompted. Supported commands run immediately in the foreground app.
-3. For voice, click the microphone and choose **Allow mic + local commands (30 min)**. Wait for **Listening** and say “open calculator”. You can also choose microphone only and try “what time is it”. Adding permission to a current session keeps its original expiry. The bar does not grant screen or cloud access.
+2. The small floating bar appears at the top center of the active display with the microphone off. Drag the cursor icon to move it. Click the field, type `open calculator` and press Enter. Grant local command access when prompted. Supported commands run immediately in the foreground app.
+3. For voice, click the microphone and choose **Allow mic + local commands (30 min)**. Wait for the dotted waveform and say “open calculator”. You can also choose microphone only and try “what time is it”. The waveform shows recent input levels during offline listening. The white square stops listening. Adding permission to a current session keeps its original expiry. The bar does not grant screen or cloud access.
 4. Use an English Windows desktop speech pack and enable microphone access for desktop apps. If there is no signal, stop listening and right-click the inactive mic to select your input. Click again to restart. Voice typing still requires “OpenDive type” before the text.
 5. Click the active mic to stop listening. Press **Esc** to stop work. Stopping cannot undo input already sent. Choose **Quit OpenDive** in the tray to exit.
 

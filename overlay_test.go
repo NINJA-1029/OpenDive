@@ -70,7 +70,7 @@ func TestCompactBarBounds(t *testing.T) {
 			}
 		}
 	}
-	if msg := overlayHint(voiceStatus{}, "", false, false); msg != "Type a command…" {
+	if msg := overlayHint(voiceStatus{}, "", false, false); msg != "Ask OpenDive…" {
 		t.Fatal(msg)
 	}
 	if msg := overlayHint(voiceStatus{Active: true, Phase: "Listening"}, "", false, false); !strings.Contains(msg, "Listening") {
@@ -98,4 +98,32 @@ func TestMicSilentHintAndLocalCommand(t *testing.T) {
 	}
 	v.send(voiceEvent{kind: "final", text: "stop listening"})
 	awaitVoice(t, done)
+}
+
+func TestMeterListeningAndPrivacy(t *testing.T) {
+	v := voiceStatus{Active: true, Phase: "Listening", Vendor: "offline"}
+	if !showMeter(v, "", false, false) || showMeter(v, "No sound", false, false) || showMeter(v, "", true, false) || showMeter(v, "", false, true) {
+		t.Fatal("meter obscures feedback")
+	}
+	v.Vendor = "openai"
+	if showMeter(v, "", false, false) {
+		t.Fatal("hidden provider")
+	}
+	var m waveMeter
+	now := time.Now()
+	m.advance(now, 0)
+	if m.pixel(245, 10, 248, 38) != 0 {
+		t.Fatal("false sound")
+	}
+	m.advance(now.Add(64*time.Millisecond), 100)
+	if m.pixel(245, 10, 248, 38) == 0 {
+		t.Fatal("peak missing")
+	}
+	m.advance(now.Add(time.Second), 0)
+	if m.bars != [42]uint8{} {
+		t.Fatal("stale samples")
+	}
+	if micPixel(0, 0, 1, true) == 0 || micPixel(0, 0, 1, false) != 0 {
+		t.Fatal("stop and mic states")
+	}
 }

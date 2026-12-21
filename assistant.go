@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 // The continuous session owns its own microphone, turn and playback. No browser
 // timer, screenshot, review ticket or MCP capability enters this path.
 type companion struct {
+	peak    uint8
 	mu      sync.Mutex
 	current *conversation
 	state   voiceStatus
@@ -212,16 +214,37 @@ func (s *service) startVoice(r request, tray bool) error {
 	}
 	s.resumeHint.Store(false)
 	c.current = v
+	c.peak = 0
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
 	go c.run(v, conversationSpeech, playbackDone)
 	return nil
+}
+
+func (c *companion) takePeak() uint8 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.peak
+	c.peak = 0
+	return p
 }
 
 func (c *companion) run(v *conversation, recognize func(context.Context, func(string, string)) error, playbackDone <-chan struct{}) {
 	captureDone := make(chan struct{})
 	go func() {
 		defer close(captureDone)
-		err := recognize(v.ctx, func(kind, text string) { v.send(voiceEvent{kind: kind, text: text}) })
+		err := recognize(v.ctx, func(kind, text string) {
+			if kind == "level" {
+				if n, err := strconv.ParseUint(text, 10, 8); err == nil && n <= 100 {
+					c.mu.Lock()
+					if c.current == v {
+						c.peak = max(c.peak, uint8(n))
+					}
+					c.mu.Unlock()
+				}
+				return
+			}
+			v.send(voiceEvent{kind: kind, text: text})
+		})
 		if v.ctx.Err() == nil {
 			msg := "The microphone stopped. Start again to reconnect."
 			if err != nil {

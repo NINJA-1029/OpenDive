@@ -69,7 +69,7 @@ func overlayHint(v voiceStatus, summary string, sharing, paused bool) string {
 		return strings.Join(strings.Fields(summary), " ")
 	}
 	if !v.Active {
-		return "Type a command…"
+		return "Ask OpenDive…"
 	}
 	if v.Vendor != "" && v.Vendor != "offline" {
 		return "Listening · " + islandDestination(v.Vendor)

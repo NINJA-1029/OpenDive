@@ -33,7 +33,7 @@ func (*islandHost) bind(string) error { return unavailable }
 func (*islandHost) restore() {}
 func islandDestination(vendor string) string {
 	if vendor == "offline" || vendor == "" {
-		return "Commands only"
+		return "Offline"
 	}
 	return "Model enabled"
 }

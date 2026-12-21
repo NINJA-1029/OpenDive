@@ -174,7 +174,7 @@ public static class OpenDiveEvents {
     }
     public static volatile bool HasSignal;
     public static void Attach(SpeechRecognitionEngine engine) {
-        engine.AudioLevelUpdated += (s,e) => { if(e.AudioLevel > 1) HasSignal=true; };
+        engine.AudioLevelUpdated += (s,e) => { if(e.AudioLevel > 1) HasSignal=true; Emit("level",e.AudioLevel.ToString(System.Globalization.CultureInfo.InvariantCulture)); };
         engine.SpeechDetected += (s,e) => Emit("start","");
         engine.SpeechHypothesized += (s,e) => Emit("partial",e.Result.Text);
         engine.SpeechRecognized += (s,e) => {

@@ -6,11 +6,11 @@ import (
 	"unsafe"
 )
 
-const barBG = 0x251e1b
+const barBG = 0x000000
 
 // Draw the drag handle and microphone at native DPI. Keep a standard button
 // underneath the icon so keyboard and screen-reader activation still work.
-func drawBarPart(h uintptr, mic, active bool) {
+func drawBarPart(h uintptr, mic, active bool, meter *waveMeter) {
 	var paint struct {
 		dc              uintptr
 		erase           int32
@@ -33,9 +33,9 @@ func drawBarPart(h uintptr, mic, active bool) {
 	selectObj.Call(dc, null)
 	color := winGDI.NewProc("SetDCBrushColor")
 	color.Call(dc, barBG)
-	winUI.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&r)), brush)
 	if !mic {
-		color.Call(dc, 0xe4eb78)
+		winUI.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&r)), brush)
+		color.Call(dc, 0xf9f9f9)
 		p := [7]winPoint{{16, 12}, {36, 24}, {27, 26}, {31, 35}, {27, 37}, {23, 28}, {17, 34}}
 		for i := range p {
 			p[i].x = p[i].x * r.bottom / 48
@@ -44,47 +44,41 @@ func drawBarPart(h uintptr, mic, active bool) {
 		winGDI.NewProc("Polygon").Call(dc, uintptr(unsafe.Pointer(&p[0])), 7)
 		return
 	}
-	px := func(n uintptr) uintptr { return n * uintptr(r.bottom) / 36 }
-	tint := uintptr(0xff8566)
-	if active {
-		tint = 0x6650ed
+	w, height := int(r.right), int(r.bottom)
+	if w <= 0 || height <= 0 || w > 4096 || height > 1024 {
+		return
 	}
-	color.Call(dc, tint)
-	winGDI.NewProc("Ellipse").Call(dc, 0, 0, uintptr(r.right), uintptr(r.bottom))
-	color.Call(dc, 0xffffff)
-	round := winGDI.NewProc("RoundRect")
-	if active {
-		round.Call(dc, px(12), px(12), px(24), px(24), px(4), px(4))
-	} else {
-		round.Call(dc, px(14), px(7), px(22), px(21), px(8), px(8))
-		pen, _, _ := winGDI.NewProc("CreatePen").Call(0, max(1, px(2)), 0xffffff)
-		if pen != 0 {
-			selectObj.Call(dc, pen)
-			winGDI.NewProc("MoveToEx").Call(dc, px(10), px(16), 0)
-			for _, p := range [][2]uintptr{{11, 21}, {14, 24}, {18, 25}, {22, 24}, {25, 21}, {26, 16}} {
-				winGDI.NewProc("LineTo").Call(dc, px(p[0]), px(p[1]))
+	pixels := make([]uint32, w*height)
+	for y := 0; y < height; y++ {
+		for x := 0; x < w; x++ {
+			if meter != nil {
+				pixels[y*w+x] = meter.pixel(x, y, w, height)
+			} else {
+				scale := float64(height) / 40
+				pixels[y*w+x] = micPixel((float64(x)+.5-float64(w)/2)/scale, (float64(y)+.5-float64(height)/2)/scale, scale, active)
 			}
-			winGDI.NewProc("MoveToEx").Call(dc, px(18), px(25), 0)
-			winGDI.NewProc("LineTo").Call(dc, px(18), px(30))
-			selectObj.Call(dc, null)
-			winGDI.NewProc("DeleteObject").Call(pen)
 		}
 	}
+	// Top-down 32-bit BI_RGB bitmap, copied as one frame.
+	header := [11]int32{40, int32(w), -int32(height), 32<<16 | 1}
+	winGDI.NewProc("SetDIBitsToDevice").Call(dc, 0, 0, uintptr(w), uintptr(height), 0, 0, 0, uintptr(height), uintptr(unsafe.Pointer(&pixels[0])), uintptr(unsafe.Pointer(&header[0])), 0)
 	if f, _, _ := winUI.NewProc("GetFocus").Call(); f == h {
 		winUI.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&r)))
 	}
 }
 
-func styleMic(h uintptr, active *bool) func() {
+func stylePart(h uintptr, active *bool, meter *waveMeter) func() {
 	set := winUI.NewProc("SetWindowLongPtrW")
 	var old uintptr
 	callback := syscall.NewCallback(func(window, msg, w, l uintptr) uintptr {
-		switch msg {
-		case 15:
-			drawBarPart(window, true, *active)
-			return 0
-		case 20:
-			return 1
+		if meter == nil || *active {
+			switch msg {
+			case 15:
+				drawBarPart(window, true, *active, meter)
+				return 0
+			case 20:
+				return 1
+			}
 		}
 		result, _, _ := winUI.NewProc("CallWindowProcW").Call(old, window, msg, w, l)
 		return result

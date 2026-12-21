@@ -126,7 +126,7 @@ func trayMenu(h uintptr, s *service) {
 	add(3, 0, s.trayStatus())
 	add(0x800, 0, "")
 	items := []struct{ title, action string }{
-		{"&Show command bar", "show"}, {"Advanced &console", "open"}, {"&Pause all capture", "pause"}, {"&Settings", "settings"}, {"&Quit OpenDive", "quit"},
+		{"&Show island", "show"}, {"Advanced &console", "open"}, {"&Pause all capture", "pause"}, {"&Settings", "settings"}, {"&Quit OpenDive", "quit"},
 	}
 	for n, item := range items {
 		add(0, uintptr(n+1), item.title)
@@ -197,7 +197,7 @@ func runTray(s *service, ready chan<- bool) {
 	data.size = uint32(unsafe.Sizeof(data))
 	var last string
 	update := func(refresh bool) bool {
-		tip := "OpenDive · " + s.trayStatus()
+		tip := "OpenDive Island · " + s.trayStatus()
 		if !refresh && tip == last {
 			return true
 		}

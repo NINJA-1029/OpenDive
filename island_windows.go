@@ -157,12 +157,14 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	defer i.bar.Store(0)
 	edit := create(h, "EDIT", "", 0x40010080, 0)
 	mic := create(h, "BUTTON", "Start microphone", 0x50010000, 0)
-	info := create(h, "STATIC", "Type a command…", 0x5000c180, 0)
+	info := create(h, "STATIC", "Ask OpenDive…", 0x5000c180, 0)
 	if edit == 0 || mic == 0 || info == 0 {
 		return
 	}
-	var listening bool
-	defer styleMic(mic, &listening)()
+	var listening, waving bool
+	var meter waveMeter
+	defer stylePart(mic, &listening, nil)()
+	defer stylePart(info, &waving, &meter)()
 	send := winUI.NewProc("SendMessageW")
 	send.Call(edit, 0xc5, 512, 0)
 	var oldProc uintptr
@@ -171,7 +173,7 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	proc := syscall.NewCallback(func(hwnd, msg, w, l uintptr) uintptr {
 		switch msg {
 		case 15:
-			drawBarPart(hwnd, false, false)
+			drawBarPart(hwnd, false, false, nil)
 			return 0
 		case 20:
 			return 1
@@ -183,7 +185,7 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 				return 0
 			}
 		case 0x138, 0x133:
-			winGDI.NewProc("SetTextColor").Call(w, 0xfff7ef)
+			winGDI.NewProc("SetTextColor").Call(w, 0xf5f5f5)
 			winGDI.NewProc("SetBkColor").Call(w, barBG)
 			winGDI.NewProc("SetDCBrushColor").Call(w, barBG)
 			brush, _, _ := winGDI.NewProc("GetStockObject").Call(18)
@@ -211,8 +213,8 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	var layout islandLayout
 	var anchor, grab winPoint
 	anchor, _ = winCursor()
-	centered, drag, editing := false, false, false
-	summon := true
+	centered, drag, editing := true, false, false
+	summon := false
 	var hidden, pinned, focusRequested, micDown bool
 	var target voiceFocus
 	var response chan string
@@ -511,7 +513,7 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 					}
 					move(edit, 46, 14, 248, 23)
 					move(info, 46, 5, 248, 38)
-					move(mic, 306, 6, 36, 36)
+					move(mic, 302, 4, 40, 40)
 					region, _, _ := winGDI.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(layout.size.x+1), uintptr(layout.size.y+1), scale(48), scale(48))
 					if region != 0 {
 						if ok, _, _ := winUI.NewProc("SetWindowRgn").Call(h, region, 1); ok == 0 {
@@ -557,9 +559,21 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 				lastMic = name
 			}
 			detail := overlayHint(state, summary, sharing, s.access != nil && s.access.paused.Load())
+			wasWaving := waving
+			waving = !editing && showMeter(state, summary, sharing, s.access != nil && s.access.paused.Load())
+			if !waving {
+				meter = waveMeter{}
+				s.assistant.takePeak()
+			}
 			if detail != lastInfo {
 				setIslandName(info, detail)
 				lastInfo = detail
+			}
+			if waving && !now.Before(meter.next) {
+				meter.advance(now, s.assistant.takePeak())
+				winUI.NewProc("InvalidateRect").Call(info, 0, 0)
+			} else if wasWaving != waving {
+				winUI.NewProc("InvalidateRect").Call(info, 0, 1)
 			}
 			if !visible {
 				show.Call(h, 8)
@@ -584,7 +598,7 @@ func islandDestination(vendor string) string {
 	var destination string
 	switch vendor {
 	case "offline", "":
-		return "Commands only"
+		return "Offline"
 	case "local":
 		destination = "Local server"
 	case "openai", "responses":
@@ -605,7 +619,7 @@ func islandDestination(vendor string) string {
 
 // Uniform opacity lets native edit and button controls render in one window.
 func paintIsland(h uintptr, origin, size winPoint, _ string, _ string, _ time.Time) error {
-	ok, _, _ := winUI.NewProc("SetLayeredWindowAttributes").Call(h, 0, 241, 2)
+	ok, _, _ := winUI.NewProc("SetLayeredWindowAttributes").Call(h, 0, 255, 2)
 	if ok == 0 {
 		return islandUnavailable
 	}
