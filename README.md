@@ -6,13 +6,13 @@ OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on 
 
 ## Get started
 
-1. Open the [Windows builds](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml), select the successful run for the branch you want and download **OpenDive-Windows-x64** under Artifacts. GitHub may require sign-in.
-2. Extract the ZIP and run **OpenDive.exe** as a standard user. This build is unsigned. Check its origin and checksum before running. No installation, development tools or model account are needed.
-3. Type **Open Notepad** in Preview and press Enter. Close the preview with **×**. To launch it, change the mode to **Drive**, press Enter and select **Run step**.
-4. In a disposable document, click inside the editing area. Return to OpenDive, refresh **Target**, pick the Notepad window, and try **Type Hello, world!**. Check the text before approving. Windows may ask you to switch to the target within seven seconds.
-5. Press **Esc** or click **Stop** to cancel. Stopping cannot undo input already sent. Closing the window exits by default. If you enable tray mode, choose **Quit OpenDive** in the tray to exit.
+1. Quit any older copy from the Windows tray. Extract the ZIP and run **OpenDive.exe** as a standard user on Windows x64. This preview is unsigned. Check its origin before running.
+2. The small floating bar appears beside the pointer with the microphone off. Drag the cursor icon to move it. Click the field, type `open calculator` and press Enter. Grant local command access when prompted. Supported commands run immediately in the foreground app.
+3. For voice, click the microphone and choose **Allow mic + local commands (30 min)**. Wait for **Listening** and say “open calculator”. You can also choose microphone only and try “what time is it”. Adding permission to a current session keeps its original expiry. The bar does not grant screen or cloud access.
+4. Use an English Windows desktop speech pack and enable microphone access for desktop apps. If there is no signal, stop listening and right-click the inactive mic to select your input. Click again to restart. Voice typing still requires “OpenDive type” before the text.
+5. Click the active mic to stop listening. Press **Esc** to stop work. Stopping cannot undo input already sent. Choose **Quit OpenDive** in the tray to exit.
 
-The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. With the default settings, closing the page signals shutdown after a short reload grace period. If the browser crashes, capture stops about 90 seconds after the last successful status check, even if the island is visible. A minimized console can keep running as long as it checks in. If a status check fails, the console shows that microphone and sharing status are unknown. After three consecutive failures it requests a stop and retries until the service confirms capture has ended. The island stop button and Esc work independently of the page. A fully suspended browser may trigger the 90-second safeguard.
+**Ctrl+Alt+T** brings the bar to the pointer and focuses the field. The optional advanced console is available from the tray, **Ctrl+Alt+O**, or a fresh launch with `--console`. The console uses a local browser window. Live wake-word dictation is separate from the bar microphone.
 
 ## Windows access and screen privacy
 
@@ -31,14 +31,14 @@ Custom controls, brief dialogs, browser forms, small text, unsupported languages
 
 ## Continuous assistant
 
-Grant microphone access, then choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
+In the optional console, grant microphone access, then choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
 
-- Focus a supported app and press **Ctrl+Alt+T** or click the command field. Enter submits once and returns focus. Switching apps discards the edit. Tab moves between the field, microphone and Stop. Editing interrupts the previous turn. Try `type hello` in Notepad. Local commands run immediately.
+- Focus a supported app and press **Ctrl+Alt+T** or click the command field. Enter submits once and returns focus. Switching apps discards the edit. Tab moves between the field and microphone. Editing interrupts the previous turn. Try `type hello` in Notepad. Local commands run immediately.
 - While listening with a model enabled, **typed questions also go to the provider shown in the bar**. With the mic off, typed tasks use local commands only. The mic button stops listening or starts offline. Say “stop listening” or use **Esc** to stop. **Ctrl+Alt+O** opens the console.
-- Under **Settings → Voice & floating island**, opt into **Always on top** for this session or press **Ctrl+Alt+P**. Pinning keeps the bar available with capture off. **Ctrl+Alt+H** hides or reveals it without stopping capture. Drag the label or status line between displays. **Ctrl+Alt+D** docks it on the pointer's display.
+- The overlay starts pinned. Press **Ctrl+Alt+P** to toggle pinning. Pinning keeps the bar available with capture off. **Ctrl+Alt+H** hides or reveals it without stopping capture. Drag the cursor icon between displays. **Ctrl+Alt+D** docks it on the pointer's display.
 - Windows can reserve shortcuts, hide the bar with Show Desktop or keep it on another virtual desktop. Ordinary and borderless windows may permit pinning. Exclusive full-screen apps, protected or elevated surfaces, the lock screen and secure desktop can prevent display or input. OpenDive does not elevate or override those boundaries.
 
-In Settings, enable **Stay in the tray when I close the console** to keep continuous voice and its selected model active after closing the window. Live sharing ends on close. The tray menu shows microphone and sharing status. Choose **Pause all capture** to stop, or **Listen offline** to start without a model. Locking Windows stops capture. Resume explicitly after unlocking. Launch at sign-in is a separate opt-in and always starts with the microphone off. Disable it before moving or removing the executable.
+In Settings, enable **Stay in the tray when I close the console** to keep continuous voice and its selected model active after closing the window. Live sharing ends on close. The tray menu shows microphone and sharing status. Choose **Pause all capture** to stop, or use the mic on the bar to start offline. Locking Windows stops capture. Resume explicitly after unlocking. Launch at sign-in is a separate opt-in and always starts with the microphone off. Disable it before moving or removing the executable.
 
 | Say | Result |
 | --- | --- |

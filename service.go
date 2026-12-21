@@ -124,6 +124,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	revealBar         atomic.Bool
 	access            *accessControl
 	pinned            atomic.Bool
 	barWake, barPause bool // protected by startMu
@@ -672,13 +673,18 @@ func main() {
 	s.closeToTray.Store(trayPreference())
 	s.startAtLogin.Store(trayStartup())
 	s.trayAvailable.Store(startTray(s))
-	if len(os.Args) == 2 && os.Args[1] == "--tray" && s.trayAvailable.Load() && s.startAtLogin.Load() {
-		s.resident.Store(true)
-	} else if err := s.openConsole(); err != nil {
+	if err := s.launchSurface(runtime.GOOS == "windows", os.Args[1:]); err != nil {
 		showError("OpenDive could not open a browser. Install Edge or set a default browser.\n\n" + s.report(true))
 		cancel()
 	}
-	go s.island.run(ctx, s)
+	go func() {
+		s.island.run(ctx, s)
+		if runtime.GOOS == "windows" && ctx.Err() == nil {
+			s.stop(true)
+			showError("OpenDive could not display the command bar. Please restart OpenDive.")
+			cancel()
+		}
+	}()
 	go s.monitor()
 	if s.access != nil {
 		go s.watchPrivacy()

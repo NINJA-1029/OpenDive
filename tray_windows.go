@@ -126,7 +126,7 @@ func trayMenu(h uintptr, s *service) {
 	add(3, 0, s.trayStatus())
 	add(0x800, 0, "")
 	items := []struct{ title, action string }{
-		{"&Open OpenDive", "open"}, {"&Listen offline", "listen"}, {"&Pause all capture", "pause"}, {"&Settings", "settings"}, {"&Quit OpenDive", "quit"},
+		{"&Show command bar", "show"}, {"Advanced &console", "open"}, {"&Pause all capture", "pause"}, {"&Settings", "settings"}, {"&Quit OpenDive", "quit"},
 	}
 	for n, item := range items {
 		add(0, uintptr(n+1), item.title)
@@ -246,7 +246,7 @@ func runTray(s *service, ready chan<- bool) {
 				s.trayAction("unlock")
 			}
 		case trayOpen:
-			s.trayAction("open")
+			s.trayAction("show")
 		case trayCallback:
 			switch l {
 			case 0x202, 0x205, 0x7b, 0x400, 0x401: // mouse, context menu or keyboard

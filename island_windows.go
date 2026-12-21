@@ -85,14 +85,7 @@ func placeIsland(point, offset winPoint, centered bool) (islandLayout, bool) {
 	if islandMonitorDPI.Find() == nil {
 		islandMonitorDPI.Call(monitor, 0, uintptr(unsafe.Pointer(&dpi)), uintptr(unsafe.Pointer(&vertical)))
 	}
-	x, y, w, h := islandBounds(info.work, dpi, point.x-offset.x, point.y-offset.y, centered)
-	w = min(2*w, info.work[2]-info.work[0], (info.work[3]-info.work[1])*492/60)
-	h = w * 60 / 492
-	if centered {
-		x = info.work[0] + (info.work[2]-info.work[0]-w)/2
-	}
-	x = max(info.work[0], min(x, info.work[2]-w))
-	y = max(info.work[1], min(y, info.work[3]-h))
+	x, y, w, h := compactBounds(info.work, dpi, point.x-offset.x, point.y-offset.y, centered)
 	return islandLayout{winPoint{x, y}, winPoint{w, h}}, h >= 4
 }
 
@@ -162,14 +155,14 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	defer winUI.NewProc("DestroyWindow").Call(h)
 	i.bar.Store(h)
 	defer i.bar.Store(0)
-	label := create(h, "STATIC", "Command", 0x50000080, 0)
-	edit := create(h, "EDIT", "", 0x50810080, 0)
-	mic := create(h, "BUTTON", "Muted", 0x50012000, 0)
-	stop := create(h, "BUTTON", "Stop", 0x50010000, 0)
-	info := create(h, "STATIC", "", 0x50004080, 0)
-	if label == 0 || edit == 0 || mic == 0 || stop == 0 || info == 0 {
+	edit := create(h, "EDIT", "", 0x40010080, 0)
+	mic := create(h, "BUTTON", "Start microphone", 0x50010000, 0)
+	info := create(h, "STATIC", "Type a command…", 0x5000c180, 0)
+	if edit == 0 || mic == 0 || info == 0 {
 		return
 	}
+	var listening bool
+	defer styleMic(mic, &listening)()
 	send := winUI.NewProc("SendMessageW")
 	send.Call(edit, 0xc5, 512, 0)
 	var oldProc uintptr
@@ -177,17 +170,22 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	// Use standard controls for keyboard navigation and native accessibility.
 	proc := syscall.NewCallback(func(hwnd, msg, w, l uintptr) uintptr {
 		switch msg {
+		case 15:
+			drawBarPart(hwnd, false, false)
+			return 0
+		case 20:
+			return 1
 		case 0x21:
 			return 3 // MA_NOACTIVATE
 		case 0x111:
-			if w>>16 == 0 && (l == mic || l == stop) {
+			if w>>16 == 0 && l == mic {
 				click = l
 				return 0
 			}
 		case 0x138, 0x133:
 			winGDI.NewProc("SetTextColor").Call(w, 0xfff7ef)
-			winGDI.NewProc("SetBkColor").Call(w, 0x271e19)
-			winGDI.NewProc("SetDCBrushColor").Call(w, 0x271e19)
+			winGDI.NewProc("SetBkColor").Call(w, barBG)
+			winGDI.NewProc("SetDCBrushColor").Call(w, barBG)
 			brush, _, _ := winGDI.NewProc("GetStockObject").Call(18)
 			return brush
 		}
@@ -212,8 +210,10 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	}()
 	var layout islandLayout
 	var anchor, grab winPoint
-	centered, drag, editing := true, false, false
-	var hidden, pinned, focusRequested bool
+	anchor, _ = winCursor()
+	centered, drag, editing := false, false, false
+	summon := true
+	var hidden, pinned, focusRequested, micDown bool
 	var target voiceFocus
 	var response chan string
 	var until, nextCheck time.Time
@@ -225,7 +225,7 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			return
 		}
 		target = i.voiceFocus()
-		if target.window == h || target.window == 0 {
+		if target.window == h {
 			summary, until = "Focus an app first.", time.Now().Add(5*time.Second)
 			return
 		}
@@ -234,6 +234,8 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			return
 		}
 		editing = true
+		winUI.NewProc("ShowWindow").Call(info, 0)
+		winUI.NewProc("ShowWindow").Call(edit, 8)
 		response = nil
 		s.barEvent(voiceEvent{kind: "edit"}, epoch, nil)
 		winUI.NewProc("SetFocus").Call(edit)
@@ -246,6 +248,13 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 		var buf [513]uint16
 		winUI.NewProc("GetWindowTextW").Call(edit, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 		setIslandName(edit, "")
+		winUI.NewProc("ShowWindow").Call(edit, 0)
+		winUI.NewProc("ShowWindow").Call(info, 8)
+		text := syscall.UTF16ToString(buf[:])
+		if submit && needsActionGrant(text) && !s.chooseLocal(h, false, epoch) {
+			submit = false
+			summary, until = "Command cancelled.", time.Now().Add(3*time.Second)
+		}
 		send.Call(edit, 0xcd, 0, 0) // EM_EMPTYUNDOBUFFER
 		e := voiceEvent{kind: "blur"}
 		// Verify identity before requesting restoration. An HWND can be reused.
@@ -259,6 +268,11 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			if submit && target.matches(i.voiceFocus()) {
 				e = voiceEvent{kind: "typed", focus: target, text: syscall.UTF16ToString(buf[:])}
 			}
+		}
+		if submit && target.window == 0 && front() == h {
+			// Launch and help work without an editor. Targeted actions still
+			// require a nonempty matching voiceFocus in respondTurn.
+			e = voiceEvent{kind: "typed", text: text}
 		}
 		if submit && e.kind != "typed" {
 			summary, until = "Target changed. Try again.", time.Now().Add(5*time.Second)
@@ -305,6 +319,16 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			if editing && front() != h {
 				endEdit(false, false)
 			}
+			if s.revealBar.Swap(false) {
+				hidden = false
+				s.pinned.Store(true)
+				if !editing {
+					anchor, _ = winCursor()
+					summon = true
+					centered = false
+					nextCheck = time.Time{}
+				}
+			}
 			var m message
 			for {
 				ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1)
@@ -317,10 +341,16 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 					case "open":
 						go s.trayAction("open")
 					case "dock":
-						centered = true
+						centered, summon = true, false
 						anchor, _ = winCursor()
 						nextCheck = time.Time{}
 					case "type":
+						if !editing {
+							anchor, _ = winCursor()
+							summon = true
+							centered = false
+							nextCheck = time.Time{}
+						}
 						hidden = false
 						focusRequested = true
 					case "pin":
@@ -333,27 +363,37 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 					}
 					continue
 				case 0x201:
-					if m.window == mic || m.window == stop {
-						// Button's default mouse handler calls SetFocus.
-						click = m.window
+					micDown = m.window == mic
+					if micDown {
 						continue
 					}
-					if m.window == edit {
+					if m.window == info || m.window == edit {
 						beginEdit()
-						if !editing {
+						if m.window == info || !editing {
 							continue
 						}
 					}
-					if m.window == h || m.window == info || m.window == label {
+					if m.window == h {
 						drag = true
 						grab = winPoint{m.pt.x - layout.origin.x, m.pt.y - layout.origin.y}
 						continue
 					}
+				case 0x202:
+					wasMic := micDown
+					micDown = false
+					if m.window == mic && wasMic {
+						click = mic
+						continue
+					}
 				case 0x205:
-					s.stop(true)
+					if m.window == mic && !s.assistant.status().Active && !s.locked.Load() && trayUserDesktop() {
+						summary, until = pickOverlayMic(h), time.Now().Add(5*time.Second)
+					} else {
+						s.stop(true)
+					}
 					continue
 				case 0x208:
-					centered = true
+					centered, summon = true, false
 					anchor, _ = winCursor()
 					nextCheck = time.Time{}
 					continue
@@ -364,14 +404,11 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 						continue
 					}
 					if m.w == 9 {
-						controls := []uintptr{edit, mic, stop}
+						controls := []uintptr{edit, mic}
 						step := 1
-						if downNow(0x10) {
-							step = 2
-						}
 						for j, c := range controls {
 							if c == m.window {
-								winUI.NewProc("SetFocus").Call(controls[(j+step)%3])
+								winUI.NewProc("SetFocus").Call(controls[(j+step)%len(controls)])
 							}
 						}
 						continue
@@ -390,11 +427,15 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 				translate.Call(uintptr(unsafe.Pointer(&m)))
 				dispatch.Call(uintptr(unsafe.Pointer(&m)))
 			}
+
 			if click != 0 {
 				endEdit(false, true)
-				if click == stop {
-					s.stop(true)
-				} else if click == mic {
+				if click == mic {
+					if !s.assistant.status().Active && !s.chooseLocal(h, true, epoch) {
+						click = 0
+						summary, until = "Microphone off.", now.Add(3*time.Second)
+						continue
+					}
 					s.startMu.Lock()
 					if s.assistant.status().Active {
 						s.assistant.stop()
@@ -446,7 +487,14 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			}
 			if !now.Before(nextCheck) || !visible {
 				nextCheck = now.Add(500 * time.Millisecond)
-				next, ok := placeIsland(anchor, winPoint{layout.size.x / 2, layout.size.y / 2}, centered)
+				offset := winPoint{layout.size.x / 2, layout.size.y / 2}
+				if summon {
+					offset = winPoint{-18, -24}
+				}
+				next, ok := placeIsland(anchor, offset, centered)
+				if ok {
+					summon = false
+				}
 				if !ok {
 					continue
 				}
@@ -457,18 +505,22 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 						s.stop(true)
 						return
 					}
-					scale := func(n int32) uintptr { return uintptr(n * layout.size.x / 492) }
+					scale := func(n int32) uintptr { return uintptr(n * layout.size.x / 348) }
 					move := func(c uintptr, x, y, w, height int32) {
 						winUI.NewProc("MoveWindow").Call(c, scale(x), scale(y), scale(w), scale(height), 1)
 					}
-					move(label, 8, 12, 72, 22)
-					move(edit, 82, 7, 231, 26)
-					move(mic, 320, 5, 110, 30)
-					move(stop, 436, 5, 51, 30)
-					move(info, 9, 38, 474, 20)
+					move(edit, 46, 14, 248, 23)
+					move(info, 46, 5, 248, 38)
+					move(mic, 306, 6, 36, 36)
+					region, _, _ := winGDI.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(layout.size.x+1), uintptr(layout.size.y+1), scale(48), scale(48))
+					if region != 0 {
+						if ok, _, _ := winUI.NewProc("SetWindowRgn").Call(h, region, 1); ok == 0 {
+							winGDI.NewProc("DeleteObject").Call(region)
+						}
+					}
 					f, _, _ := winGDI.NewProc("CreateFontW").Call(^scale(15)+1, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(trayString("Segoe UI"))))
 					if f != 0 {
-						for _, c := range []uintptr{label, edit, mic, stop, info} {
+						for _, c := range []uintptr{edit, mic, info} {
 							send.Call(c, 0x30, f, 1)
 						}
 						if font != 0 {
@@ -494,34 +546,17 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 			if !now.Before(until) {
 				summary = ""
 			}
-			name := "Mic: " + state.Phase
+			name := "Start microphone"
+			if state.Active {
+				name = "Stop microphone · " + state.Phase
+			}
 			if name != lastMic {
+				listening = state.Active
 				setIslandName(mic, name)
+				winUI.NewProc("InvalidateRect").Call(mic, 0, 1)
 				lastMic = name
 			}
-			detail := islandDestination(state.Vendor)
-			g := s.access.read()
-			if g.Input {
-				detail += " · Input"
-			}
-			if g.MCP {
-				detail += " · MCP"
-			}
-			if g.Window || len(g.Displays) > 0 {
-				detail += " · View"
-			}
-			if s.access != nil && s.access.paused.Load() {
-				detail = "Access paused"
-			}
-			if pinned {
-				detail += " · Pinned"
-			}
-			if sharing {
-				detail = "Screen sharing active"
-			}
-			if summary != "" {
-				detail += "   ·   " + strings.Join(strings.Fields(summary), " ")
-			}
+			detail := overlayHint(state, summary, sharing, s.access != nil && s.access.paused.Load())
 			if detail != lastInfo {
 				setIslandName(info, detail)
 				lastInfo = detail

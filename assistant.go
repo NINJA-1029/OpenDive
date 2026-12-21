@@ -437,6 +437,9 @@ func (v *conversation) respondTurn(ctx context.Context, q, prior string, focus v
 				return ""
 			}
 			if err := v.act(ctx, a, focus); err != nil {
+				if errors.Is(err, needAccess) {
+					return "Input off. Type the command to allow it."
+				}
 				if a.Kind == "media" && (a.Key == "pause" || a.Key == "play") {
 					return "I couldn't control playback. Check your media player."
 				}
@@ -763,6 +766,10 @@ func (v *conversation) loop() string {
 			switch e.kind {
 			case "ready":
 				set("Listening", "")
+			case "silent":
+				if phase == "Listening" && !editing && draft == nil && !captionVisible {
+					set("Listening", "No sound · check default mic")
+				}
 			case "error":
 				return e.text
 			case "rejected", "uncertain":

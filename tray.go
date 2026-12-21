@@ -87,7 +87,7 @@ func (s *service) trayStatus() string {
 		return label
 	}
 	if s.resumeHint.Load() {
-		return "Paused after lock · Select Listen to resume"
+		return "Paused after lock · Click the mic to resume"
 	}
 	if v.Reply != "" {
 		return "Mic off · Open console to check voice"
@@ -113,6 +113,8 @@ func (s *service) trayAction(action string) {
 		return
 	}
 	switch action {
+	case "show":
+		s.revealBar.Store(true)
 	case "lock":
 		s.locked.Store(true)
 		s.resumeHint.Store(true)

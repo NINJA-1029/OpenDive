@@ -21,7 +21,7 @@ $stage=11
 $engine=$null
 try {
     $installed=[System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
-    $default=$installed | Where-Object { $_.Culture.Name -eq [cultureinfo]::CurrentUICulture.Name } | Select-Object -First 1
+    $default=$installed | Where-Object { $_.Culture.Name -eq [cultureinfo]::CurrentUICulture.Name -and $_.Culture.TwoLetterISOLanguageName -eq 'en' } | Select-Object -First 1
     if (!$default) { $default=$installed | Where-Object { $_.Culture.TwoLetterISOLanguageName -eq 'en' } | Select-Object -First 1 }
     if (!$default) { $default=$installed | Select-Object -First 1 }
     if ($env:OD_LANGUAGE) { $default=$installed | Where-Object { $_.Culture.Name -eq $env:OD_LANGUAGE } | Select-Object -First 1 }
@@ -152,7 +152,7 @@ func readPhrases(ctx context.Context, script string, onPhrase func(string)) erro
 		case 11:
 			return errors.New("install a Windows desktop speech language pack to use hands-free mode")
 		case 12:
-			return errors.New("check the microphone, its permissions and the Windows default input device")
+			return errors.New("Check Windows mic access and default input.")
 		}
 	}
 	return errors.New("hands-free recognition ended unexpectedly")
@@ -172,7 +172,9 @@ public static class OpenDiveEvents {
         byte[] bytes = Encoding.ASCII.GetBytes(Convert.ToBase64String(Encoding.UTF8.GetBytes(kind+"|"+text))+"\n");
         lock(output) { output.Write(bytes,0,bytes.Length); output.Flush(); }
     }
+    public static volatile bool HasSignal;
     public static void Attach(SpeechRecognitionEngine engine) {
+        engine.AudioLevelUpdated += (s,e) => { if(e.AudioLevel > 1) HasSignal=true; };
         engine.SpeechDetected += (s,e) => Emit("start","");
         engine.SpeechHypothesized += (s,e) => Emit("partial",e.Result.Text);
         engine.SpeechRecognized += (s,e) => {
@@ -186,13 +188,37 @@ public static class OpenDiveEvents {
 '@
 `
 
-const conversationScript = desktopRecognizer + speechEvents + `
+// Give short commands explicit acoustic alternatives alongside free dictation.
+// A missing grammar must not prevent a working dictation engine from starting.
+const commandGrammar = `
+    if ($default.Culture.TwoLetterISOLanguageName -eq 'en') {
+        try {
+            $words = [System.Speech.Recognition.Choices]::new()
+            $words.Add([string[]]@('open calculator','open notepad','open paint','open clock',
+                'what time is it','what day is it','help','stop listening','stop','cancel',
+                'scroll up','scroll down','next tab','previous tab','new tab','zoom in','zoom out',
+                'volume up','volume down','pause music','resume music','next track','previous track'))
+            $builder = [System.Speech.Recognition.GrammarBuilder]::new()
+            $builder.Culture = $default.Culture
+            $builder.Append($words)
+            $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
+        } catch { }
+    }
+`
+
+const conversationScript = desktopRecognizer + commandGrammar + speechEvents + `
     $parentProcess=[Diagnostics.Process]::GetProcessById([int]$env:OPENDIVE_PARENT)
 ` + connectInput + `
     [OpenDiveEvents]::Attach($engine)
-    [OpenDiveEvents]::Emit("ready","")
     $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
-    while (!$parentProcess.WaitForExit(1000)) { }
+    [OpenDiveEvents]::Emit("ready","")
+    $elapsed=0
+    while (!$parentProcess.WaitForExit(1000)) {
+        $elapsed++
+        if($elapsed -eq 8 -and ![OpenDiveEvents]::HasSignal) {
+            [OpenDiveEvents]::Emit("silent","")
+        }
+    }
 ` + endRecognizer
 
 func conversationSpeech(ctx context.Context, event func(string, string)) error {
