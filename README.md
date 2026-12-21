@@ -4,6 +4,16 @@
 
 OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
+## OpenDive Auto for Windows x64
+
+Quit the old OpenDive from its tray menu. Extract the entire ZIP and open **OpenDiveAuto.exe**. Keep the whisper folder alongside it. The first normal launch checks the local Ollama server and starts an installed copy if necessary. When missing, OpenDive downloads the [official per-user Windows installer](https://github.com/ollama/ollama/releases/tag/v0.40.25), verifies the pinned size and SHA-256 before running it, then asks Ollama to pull qwen3-vl:2b-instruct. Allow about 4 GB of downloads on a fresh PC and extra room for unpacking. Windows may show a publisher prompt. No PowerShell setup is required.
+
+Click the progress label for details and Pause setup or Retry setup. If you pause during installation, the installer finishes before setup pauses. Retrying the installer restarts its download. Ollama handles partially downloaded model layers. Once setup succeeds, later launches check locally and avoid silently reinstalling anything you removed. The regular Ollama installation and downloaded models remain on your PC when you quit. The tray-only startup and diagnostics modes do not start downloads.
+
+To use the local model, select Qwen via Ollama in settings and Apply access. Enable Mic for voice and App control only for desktop actions. Installing software grants no access to audio, apps or screen content. Follow the Voice instructions below for commands, skipping the manual Ollama installation.
+
+Build with the same cache as Voice and `python tools/package.py --auto`. The automatic downloads are enabled only for this edition.
+
 ## OpenDive Voice for Windows x64
 
 Quit the previous OpenDive from its tray icon. Extract the entire Voice ZIP into a new folder, keeping the whisper directory next to OpenDiveVoice.exe. Start OpenDiveVoice.exe. The island settings should show **Whisper · English**. If the CLI fails to load, install the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).

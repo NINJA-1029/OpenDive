@@ -28,7 +28,7 @@ func checkOllama(ctx context.Context, client *http.Client) error {
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return errors.New("Start Ollama for Windows, then check again.")
+		return errOllamaOffline
 	}
 	defer res.Body.Close()
 	var tags struct {
@@ -42,7 +42,7 @@ func checkOllama(ctx context.Context, client *http.Client) error {
 			return nil
 		}
 	}
-	return errors.New("Run ollama pull " + qwenModel + " in PowerShell.")
+	return errModelMissing
 }
 
 func (s *service) askQwen(parent context.Context, m islandMessage) (any, error) {

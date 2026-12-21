@@ -38,7 +38,7 @@ func (s *service) islandSnapshot() map[string]any {
 	s.audio.mu.Unlock()
 	watch := s.watch.status()
 	return map[string]any{
-		"epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
+		"setup": s.setup.snapshot(), "epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
 		"mic": mic || v.Active || s.hands.running(), "stream": s.stream.Status(),
 		"watch": watch.Active, "watchResult": watch.Result, "watchError": watch.Error,
 		"busy": busy, "running": running,
@@ -75,6 +75,15 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 		return nil, errors.New("session changed")
 	}
 	switch m.Op {
+	case "pauseSetup":
+		s.setup.pause()
+		return nil, nil
+	case "retrySetup":
+		if !s.setup.snapshot().Retry {
+			return nil, errors.New("Setup is not paused.")
+		}
+		s.setup.start(s.ctx, true)
+		return nil, nil
 	case "checkQwen":
 		return nil, checkOllama(ctx, localSpeechClient)
 	case "ask":

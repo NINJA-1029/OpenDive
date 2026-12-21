@@ -125,6 +125,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 
 type service struct {
 	islandWorkers     audioWorkers
+	setup             modelSetup
 	revealBar         atomic.Bool
 	islandLive        atomic.Bool
 	watchWorkers      audioWorkers
@@ -694,6 +695,9 @@ func main() {
 			cancel()
 		}
 	}()
+	if len(os.Args) == 1 && runtime.GOOS == "windows" {
+		s.setup.start(ctx, false)
+	}
 	go s.monitor()
 	if s.access != nil {
 		go s.watchPrivacy()

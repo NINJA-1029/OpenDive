@@ -28,6 +28,7 @@ export type Review = {
 export type Win = { id: string; title: string; app: string };
 export type Job = { goal: string; result: string; state: string; id: string };
 export type Status = {
+  setup?: { label: string; detail: string; running: boolean; retry: boolean };
   epoch: number;
   locked: boolean;
   paused: boolean;
@@ -56,6 +57,8 @@ export type Status = {
   };
 };
 type Result = {
+  retrySetup: null;
+  pauseSetup: null;
   checkQwen: null;
   ask: Review;
   start: Review;

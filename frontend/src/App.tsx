@@ -113,6 +113,7 @@ function App() {
     "error",
   ].includes(view);
   useSize(view, !!reduced);
+  const setup = s?.setup;
   const compact = view === "hover" || view === "collapsed";
   const leaveTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(leaveTimer.current), [view]);
@@ -381,9 +382,10 @@ function App() {
             {orb}
             <button
               className="flex-1 whitespace-nowrap"
-              onClick={() => go("command")}
+              title={setup?.label ? setup.detail : undefined}
+              onClick={() => go(setup?.label ? "settings" : "command")}
             >
-              Ask OpenDive
+              {setup?.label || "Ask OpenDive"}
             </button>
             <span className="shortcut">
               <kbd>Ctrl Alt T</kbd>
@@ -550,6 +552,13 @@ function App() {
                 className="tile ml-auto"
                 disabled={checking}
                 onClick={() => {
+                  if (setup?.running || setup?.retry) {
+                    setNotice("");
+                    void call(
+                      setup.running ? "pauseSetup" : "retrySetup",
+                    ).catch((e) => setNotice(e.message));
+                    return;
+                  }
                   setChecking(true);
                   void call("checkQwen")
                     .then(() => setNotice("Qwen3-VL 2B installed in Ollama."))
@@ -557,7 +566,13 @@ function App() {
                     .finally(() => setChecking(false));
                 }}
               >
-                {checking ? "Checking…" : "Check model"}
+                {setup?.running
+                  ? "Pause setup"
+                  : setup?.retry
+                    ? "Retry setup"
+                    : checking
+                      ? "Checking…"
+                      : "Check model"}
               </button>
             </div>
             <small>
@@ -582,7 +597,11 @@ function App() {
             </div>
             <div className="row">
               <small className="flex-1">
-                {notice || device || "Local access only"}
+                {notice ||
+                  (setup?.label && setup.detail) ||
+                  device ||
+                  setup?.detail ||
+                  "Local access only"}
               </small>
               {active ? (
                 stopBtn
