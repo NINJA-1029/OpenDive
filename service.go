@@ -688,7 +688,10 @@ func (s *service) monitor() {
 var standardUser = func() bool { return true }
 
 func main() {
-	if !standardUser() {
+	// The stdio relay only forwards requests to an independently authorized
+	// desktop process. Never open a modal dialog on a pipe-only launch.
+	stdioRelay := len(os.Args) == 2 && os.Args[1] == "mcp"
+	if !stdioRelay && !standardUser() {
 		showError("OpenDive requires a standard Windows session. Launch without Run as administrator.")
 		return
 	}
