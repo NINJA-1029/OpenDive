@@ -87,7 +87,7 @@ func (s *service) trayStatus() string {
 		return label
 	}
 	if s.resumeHint.Load() {
-		return "Paused after lock · Select Listen to resume"
+		return "Paused after lock · Click the mic to resume"
 	}
 	if v.Reply != "" {
 		return "Mic off · Open console to check voice"
@@ -113,6 +113,8 @@ func (s *service) trayAction(action string) {
 		return
 	}
 	switch action {
+	case "show":
+		s.revealBar.Store(true)
 	case "lock":
 		s.locked.Store(true)
 		s.resumeHint.Store(true)
@@ -125,6 +127,9 @@ func (s *service) trayAction(action string) {
 			s.activity.mu.Unlock()
 		}
 	case "quit":
+		if s.access != nil {
+			s.access.current.Store(nil)
+		}
 		s.detached.Store(true)
 		s.stopLocked(false)
 		s.quit()
@@ -160,6 +165,24 @@ func (s *service) trayAction(action string) {
 		}
 		if err := s.openConsole(); err != nil {
 			s.openSettings.Store(false)
+		}
+	}
+}
+
+// A busy launch must release its own mutex handle before waiting. Otherwise
+// Retry keeps the old instance alive even after the user quits it.
+func claimDesktop(background bool, acquire func() (func(), bool, error), reveal, retry func() bool) (func(), error) {
+	for {
+		release, busy, err := acquire()
+		if err != nil {
+			return nil, err
+		}
+		if !busy {
+			return release, nil
+		}
+		release()
+		if background || reveal() || !retry() {
+			return nil, nil
 		}
 	}
 }

@@ -20,3 +20,4 @@ func voiceAction(context.Context, Action, voiceFocus) error          { return un
 func newPlayback(parent context.Context) (func(context.Context, string) error, <-chan struct{}) {
 	return speak, parent.Done()
 }
+func islandSpeech(ctx context.Context, event func(string, string)) error { return unavailable }

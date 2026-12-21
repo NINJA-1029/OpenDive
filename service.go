@@ -124,6 +124,12 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	islandWorkers     audioWorkers
+	askSession        bool
+	setup             modelSetup
+	revealBar         atomic.Bool
+	islandLive        atomic.Bool
+	watchWorkers      audioWorkers
 	monitorWake       chan struct{}
 	barActive         atomic.Int32
 	access            *accessControl
@@ -177,7 +183,10 @@ func (s *service) stopLocked(key bool) <-chan struct{} {
 		s.access.workspace.clear()
 	}
 	if s.access != nil && (s.locked.Load() || s.detached.Load() || s.expired(time.Now()) && !s.resident.Load()) {
-		s.access.current.Store(nil)
+		g := s.access.current.Load()
+		if g == nil || !g.session || s.locked.Load() || !s.resident.Load() || s.ctx.Err() != nil {
+			s.access.current.Store(nil)
+		}
 	}
 	if s.barCancel != nil {
 		s.barCancel()
@@ -407,6 +416,12 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		return s.status(), nil
 	case "detach":
 		s.detached.Store(true)
+		if s.islandLive.Load() && !s.closeToTray.Load() {
+			s.stopLocked(true)
+			s.resident.Store(true)
+			s.revealBar.Store(true)
+			break
+		}
 		if s.trayAvailable.Load() && s.closeToTray.Load() {
 			s.resident.Store(true)
 			s.stopEpoch.Add(1)
@@ -551,7 +566,7 @@ func (s *service) handler() http.Handler {
 		}
 		started := time.Now()
 		out, err := s.dispatch(r.Context(), op, input)
-		if s.access != nil && (op == "frame" || op == "start" || op == "advance" || op == "switch" || op == "steer" || op == "snapshot" || op == "windows") && (generation != s.access.current.Load() || generation != nil && !time.Now().Before(generation.until) || !s.safeScreen()) {
+		if s.access != nil && (op == "frame" || op == "start" || op == "advance" || op == "switch" || op == "steer" || op == "snapshot" || op == "windows") && (generation != s.access.current.Load() || generation != nil && !generation.validAt(time.Now()) || !s.safeScreen()) {
 			out = nil
 			err = needAccess
 		}
@@ -605,7 +620,7 @@ func (s *service) wakeMonitor() { notifyChange(s.monitorWake) }
 const activeInterval = 35 * time.Millisecond
 
 func (s *service) monitorInterval() time.Duration {
-	if s.barActive.Load() > 0 || s.assistant.status().Active || s.audio.workers.pending() != nil || s.stream.Status().Active {
+	if s.barActive.Load() > 0 || s.islandWorkers.pending() != nil || s.assistant.status().Active || s.audio.workers.pending() != nil || s.stream.Status().Active {
 		return activeInterval
 	}
 	s.activity.mu.Lock()
@@ -621,7 +636,7 @@ func (s *service) monitorInterval() time.Duration {
 		return activeInterval
 	}
 	if s.access != nil {
-		if g := s.access.current.Load(); g != nil {
+		if g := s.access.current.Load(); g != nil && !g.session {
 			return max(0, min(time.Second, time.Until(g.until)))
 		}
 	}
@@ -643,7 +658,7 @@ func (s *service) monitor() {
 		}
 		now := time.Now()
 		if s.access != nil {
-			if g := s.access.current.Load(); g != nil && !now.Before(g.until) {
+			if g := s.access.current.Load(); g != nil && !g.validAt(now) {
 				s.startMu.Lock()
 				if s.access.current.CompareAndSwap(g, nil) {
 					s.stopLocked(true)
@@ -705,6 +720,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &service{ctx: ctx, quit: cancel, host: sock.Addr().String(), token: secret()}
+	s.askSession = autoSetup == "yes" && len(os.Args) == 1
 	s.monitorWake = make(chan struct{}, 1)
 	s.launchUI = openUI
 	s.saveTray = persistTray
@@ -722,13 +738,21 @@ func main() {
 	s.closeToTray.Store(trayPreference())
 	s.startAtLogin.Store(trayStartup())
 	s.trayAvailable.Store(startTray(s))
-	if len(os.Args) == 2 && os.Args[1] == "--tray" && s.trayAvailable.Load() && s.startAtLogin.Load() {
-		s.resident.Store(true)
-	} else if err := s.openConsole(); err != nil {
+	if err := s.launchSurface(runtime.GOOS == "windows", os.Args[1:]); err != nil {
 		showError("OpenDive could not open a browser. Install Edge or set a default browser.\n\n" + s.report(true))
 		cancel()
 	}
-	go s.island.run(ctx, s)
+	go func() {
+		s.island.run(ctx, s)
+		if runtime.GOOS == "windows" && ctx.Err() == nil {
+			s.stop(true)
+			showError("OpenDive could not display the command bar. Please restart OpenDive.")
+			cancel()
+		}
+	}()
+	if len(os.Args) == 1 && runtime.GOOS == "windows" {
+		s.setup.start(ctx, false)
+	}
 	go s.monitor()
 	if s.access != nil {
 		go s.watchPrivacy()

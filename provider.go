@@ -214,7 +214,11 @@ func modelRequest(ctx context.Context, p Provider, rules string, task, jpeg []by
 		} else {
 			body["max_tokens"] = 2048
 		}
-		if p.Vendor != "local" {
+		if p == localQwen() {
+			body["temperature"] = 0
+			body["max_tokens"] = 512
+		}
+		if p.Vendor != "local" || p == localQwen() {
 			body["response_format"] = obj{"type": "json_object"}
 		}
 	}

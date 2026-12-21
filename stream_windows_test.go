@@ -72,10 +72,14 @@ func testStreamLoss(t *testing.T, change string) {
 	// A visible HWND can still yield a blank frame on a newly started desktop.
 	// Wait only during fixture setup. Every live capture must succeed until
 	// the deliberate hide or rename, including the first worker capture.
-	readyBy := time.Now().Add(2 * time.Second)
+	// The child always supplies a typed mask, even for a nil rectangle.
+	// Exercise the same OCR and redaction path before starting the stream
+	// so first-use Windows OCR initialization happens during setup.
+	setup := context.WithValue(t.Context(), maskKey{}, []int(nil))
+	readyBy := time.Now().Add(10 * time.Second)
 	for {
 		pump()
-		if _, err := renderWindow(t.Context(), target.ID); err == nil {
+		if _, err := renderWindow(setup, target.ID); err == nil {
 			break
 		} else if time.Now().After(readyBy) {
 			t.Fatalf("test window never became capturable: %v", err)
@@ -88,7 +92,9 @@ func testStreamLoss(t *testing.T, change string) {
 	if e = s.Start(t.Context(), fx, target.ID, 5); e != nil {
 		t.Fatal(e)
 	}
-	deadline := time.Now().Add(7 * time.Second)
+	// Allow two successful five-second worker budgets and a third
+	// observation of the invalidated selection. Never retry a live failure.
+	deadline := time.Now().Add(16 * time.Second)
 	var first int64
 	changed := false
 	for time.Now().Before(deadline) {

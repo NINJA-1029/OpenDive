@@ -107,6 +107,10 @@ func TestBackgroundGrantDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := trayFixture(t)
 		s.access = &accessControl{}
+		s.access.current.Store(&grantSet{session: true})
+		if got := s.monitorInterval(); got != time.Second {
+			t.Fatalf("session grant caused idle polling at %v", got)
+		}
 		s.access.current.Store(&grantSet{until: time.Now().Add(1500 * time.Millisecond)})
 		for _, want := range []time.Duration{time.Second, 500 * time.Millisecond, 0} {
 			if got := s.monitorInterval(); got != want {

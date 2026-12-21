@@ -19,7 +19,13 @@ type grantSet struct {
 	permissions
 	destination Provider
 	until       time.Time
+	session     bool // Explicit local island approval, held only by this process.
 }
+
+func (g *grantSet) validAt(now time.Time) bool {
+	return g != nil && (g.session || now.Before(g.until))
+}
+
 type accessControl struct {
 	check     func(permissions) bool
 	workspace workspace
@@ -31,7 +37,7 @@ func (a *accessControl) read() *grantSet {
 	if a == nil {
 		return &grantSet{permissions: permissions{Mic: true, Window: true, Input: true, MCP: true}}
 	}
-	if g := a.current.Load(); g != nil && time.Now().Before(g.until) {
+	if g := a.current.Load(); g.validAt(time.Now()) {
 		return g
 	}
 	return &grantSet{}
@@ -104,7 +110,7 @@ func (s *service) grantAccess(r request) error {
 	s.access.current.Store(nil)
 	s.stopLocked(false)
 	s.access.paused.Store(false)
-	s.access.current.Store(&grantSet{p, dest, time.Now().Add(30 * time.Minute)})
+	s.access.current.Store(&grantSet{permissions: p, destination: dest, until: time.Now().Add(30 * time.Minute)})
 	return nil
 }
 func (s *service) guardEffects(f effects) effects {

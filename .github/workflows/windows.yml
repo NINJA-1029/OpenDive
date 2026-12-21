@@ -103,6 +103,7 @@ jobs:
           python -m playwright install --only-shell chromium
           go build -o "$RUNNER_TEMP/opendive" .
           python tools/browser_test.py "$RUNNER_TEMP/opendive"
+          python tools/island_test.py
 
   dependencies:
     name: Dependency review and Windows vulnerabilities

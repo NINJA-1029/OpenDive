@@ -4,15 +4,46 @@
 
 OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
-## Get started
+## OpenDive Session for Windows x64
 
-1. Open the [Windows builds](https://github.com/NINJA-1029/OpenDive/actions/workflows/windows.yml), select the successful run for the branch you want and download **OpenDive-Windows-x64** under Artifacts. GitHub may require sign-in.
-2. Extract the ZIP and run **OpenDive.exe** as a standard user. This build is unsigned. Check its origin and checksum before running. No installation, development tools or model account are needed.
-3. Type **Open Notepad** in Preview and press Enter. Close the preview with **×**. To launch it, change the mode to **Drive**, press Enter and select **Run step**.
-4. In a disposable document, click inside the editing area. Return to OpenDive, refresh **Target**, pick the Notepad window, and try **Type Hello, world!**. Check the text before approving. Windows may ask you to switch to the target within seven seconds.
-5. Press **Esc** or click **Stop** to cancel. Stopping cannot undo input already sent. Closing the window exits by default. If you enable tray mode, choose **Quit OpenDive** in the tray to exit.
+Quit your previous OpenDive from the system tray, extract the whole ZIP and run **OpenDiveSession.exe**. Choose **Allow until quit** once on a normal launch. Mic, app control, local Qwen, window capture and sharing selected frames with Qwen are all selected. Choose **Customize** for individual switches or **Not now** to skip. Low power starts off. The Windows reduced motion preference is respected.
 
-The interface opens in a Microsoft Edge or Chrome app window. A current default browser is the fallback. The Go process serves bundled assets on a random local port. It checks the origin, host and a random session token. With the default settings, closing the page signals shutdown after a short reload grace period. If the browser crashes, capture stops about 90 seconds after the last successful status check, even if the island is visible. A minimized console can keep running as long as it checks in. If a status check fails, the console shows that microphone and sharing status are unknown. After three consecutive failures it requests a stop and retries until the service confirms capture has ended. The island stop button and Esc work independently of the page. A fully suspended browser may trigger the 90-second safeguard.
+Permission alone starts neither recording nor capture. Click the mic to listen. Local voice commands can run immediately. A connected headset mic takes priority, then the Windows default recording input. If several headset mics are available, the Windows preferred headset wins, otherwise the first headset reported by Windows is used. Output-only headphones cannot provide a microphone. Drivers that report no headset information may require setting the Windows default. Changing inputs discards the unfinished phrase. Select the window to share and review visual tasks.
+
+**Esc** and the stop square stop current activity without expiring the session. Use settings → **Revoke access** to clear permissions. Quitting, locking Windows or a protected-window privacy check can also clear access. The advanced console uses its separate timed grants, which replace session access if applied. A minimized tray app is still running.
+
+### Automatic Ollama setup
+
+Quit the old OpenDive from its tray menu. Extract the entire ZIP and open **OpenDiveSession.exe**. Keep the whisper folder alongside it. The first normal launch checks the local Ollama server and starts an installed copy if necessary. When missing, OpenDive downloads the [official per-user Windows installer](https://github.com/ollama/ollama/releases/tag/v0.40.25), verifies the pinned size and SHA-256 before running it, then asks Ollama to pull qwen3-vl:2b-instruct. Allow about 4 GB of downloads on a fresh PC and extra room for unpacking. Windows may show a publisher prompt. No PowerShell setup is required.
+
+Click the progress label for details and Pause setup or Retry setup. If you pause during installation, the installer finishes before setup pauses. Retrying the installer restarts its download. Ollama handles partially downloaded model layers. Once setup succeeds, later launches check locally and avoid silently reinstalling anything you removed. The regular Ollama installation and downloaded models remain on your PC when you quit. The tray-only startup and diagnostics modes do not start downloads.
+
+Installation does not itself grant access. Follow the Voice instructions below for commands, skipping the manual Ollama installation.
+
+Build with the same cache as Voice and `python tools/package.py --auto`. The automatic downloads are enabled only for this edition.
+
+## OpenDive Voice for Windows x64
+
+Quit the previous OpenDive from its tray icon. Extract the entire Voice ZIP into a new folder, keeping the whisper directory next to OpenDiveVoice.exe. Start OpenDiveVoice.exe. The island settings should show **Whisper · English**. If the CLI fails to load, install the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+
+1. In island settings choose Allow until quit. The microphone is selected automatically. Click the mic, speak a short English phrase, then pause for about 0.65 seconds. Wait for transcription before speaking again. Each phrase runs through the bundled CPU model locally. Speech over 12 seconds is discarded. Stop using the square button or Escape.
+2. App control allows immediate execution of recognized desktop commands like “Open calculator”. Use it only when you want that behavior. The dashboard uses its existing recognition settings.
+3. For optional local answers install [Ollama for Windows](https://ollama.com/download/windows), run `ollama pull qwen3-vl:2b-instruct` in PowerShell and leave Ollama running. Use Check model and allow Local Qwen. Use Ask Qwen for text or say “OpenDive, explain gravity” with the mic active. The island sends questions to 127.0.0.1 port 11434. Microphone audio stays out of model requests.
+4. For images also grant Window capture and Share frames. Select the target window and use Qwen vision. Review the frame before sharing. Island session grants have no countdown. Keep all permissions you need checked.
+
+To reproduce this variant, put [whisper-bin-x64.zip](https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip) and [ggml-base.en-q5_1.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin) under dist/voice-cache. Run `python tools/package.py --voice` with Go on PATH. It checks both SHA-256 hashes and packages the committed frontend bundle. Ollama and Qwen weights are installed separately.
+
+## Get started with the Stitch island
+
+1. Quit the older OpenDive from the tray. Extract the ZIP into a new folder. Start **OpenDiveStitch.exe** as a standard user. The standard release package uses **OpenDive.exe**. This Windows x64 preview is unsigned. Check its origin before running.
+2. Look for the glowing blue orb and **Ask OpenDive** at the top center. The Microsoft Edge WebView2 Runtime is required for this design. If the runtime is missing or the page fails to initialize, the native fallback uses the earlier black bar with a cursor. The frontend bundle includes its fonts and icons. It works offline.
+3. Click the capsule. Select the gear and enable only the local permissions you want. **Allow until quit** replaces existing grants and stops the previous session. Choose **App control** to execute reviewed steps. Type **Open calculator**, submit, read the proposed action and approve. Choose **Window capture** and a target window for window-specific tasks. Text file drops (.txt, .md, .csv or .json up to 5,500 bytes) fill the editable draft. Review the text before submitting.
+4. Enable **Mic**, click the mic and say “what time is it”. With app control enabled, supported voice commands like “open calculator” run immediately. The animated waveform reflects Windows input levels. If silent, stop capture, check Windows desktop microphone permissions, and choose an input in settings. Use an English Windows desktop speech pack.
+5. Press **Esc** or the square to stop. Wait for confirmation. Stopping cannot recall input already sent. Session grants remain available after Stop. Pause holds the next review. It cannot suspend an OS action already sent and the review still expires after three minutes. Undo for typed text prepares a Ctrl+Z command for review. Check the target and its most recent edit first.
+6. Drag by the orb, use **Ctrl+Alt+D** to dock or **Ctrl+Alt+T** to summon the palette. Ghost mode shrinks to an orb. Cyan indicates mic activity, amber indicates window capture and red indicates AI monitoring. The eye next to a selected target starts local capture. Click the observation title to see details. AI monitoring requires separate model permissions in the advanced dashboard and explicit confirmation.
+7. The tray offers **Advanced console** and **Quit OpenDive**. **Ctrl+Alt+O** also opens the dashboard. Configure the model and sharing there. Camera frames, browser demo wallpaper, prototype controls and sample jobs are not bundled into the island. Review history is in memory. Use again copies a visible request into a draft. Queued vision corrections apply at the next pending review, never automatically approve input, and expire with a finished task.
+
+The browser test uses fixture events. Validate WebView2 startup, microphone selection, click targets, focus return, DPI changes and Stop on Windows before deployment. This preview supports one reviewed task at a time. The dashboard sections below also describe the native fallback.
 
 ## Windows access and screen privacy
 
@@ -31,14 +62,14 @@ Custom controls, brief dialogs, browser forms, small text, unsupported languages
 
 ## Continuous assistant
 
-Grant microphone access, then choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
+In the optional console, grant microphone access, then choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
 
-- Focus a supported app and press **Ctrl+Alt+T** or click the command field. Enter submits once and returns focus. Switching apps discards the edit. Tab moves between the field, microphone and Stop. Editing interrupts the previous turn. Try `type hello` in Notepad. Local commands run immediately.
+- Focus a supported app and press **Ctrl+Alt+T** or click the command field. Enter submits once and returns focus. Switching apps discards the edit. Tab moves between the field and microphone. Editing interrupts the previous turn. Try `type hello` in Notepad. Local commands run immediately.
 - While listening with a model enabled, **typed questions also go to the provider shown in the bar**. With the mic off, typed tasks use local commands only. The mic button stops listening or starts offline. Say “stop listening” or use **Esc** to stop. **Ctrl+Alt+O** opens the console.
-- Under **Settings → Voice & floating island**, opt into **Always on top** for this session or press **Ctrl+Alt+P**. Pinning keeps the bar available with capture off. **Ctrl+Alt+H** hides or reveals it without stopping capture. Drag the label or status line between displays. **Ctrl+Alt+D** docks it on the pointer's display.
+- The overlay starts pinned. Press **Ctrl+Alt+P** to toggle pinning. Pinning keeps the bar available with capture off. **Ctrl+Alt+H** hides or reveals it without stopping capture. Drag the cursor icon between displays. **Ctrl+Alt+D** docks it on the pointer's display.
 - Windows can reserve shortcuts, hide the bar with Show Desktop or keep it on another virtual desktop. Ordinary and borderless windows may permit pinning. Exclusive full-screen apps, protected or elevated surfaces, the lock screen and secure desktop can prevent display or input. OpenDive does not elevate or override those boundaries.
 
-In Settings, enable **Stay in the tray when I close the console** to keep continuous voice and its selected model active after closing the window. Live sharing ends on close. The tray menu shows microphone and sharing status. Choose **Pause all capture** to stop, or **Listen offline** to start without a model. Locking Windows stops capture. Resume explicitly after unlocking. Launch at sign-in is a separate opt-in and always starts with the microphone off. Disable it before moving or removing the executable.
+In Settings, enable **Stay in the tray when I close the console** to keep continuous voice and its selected model active after closing the window. Live sharing ends on close. The tray menu shows microphone and sharing status. Choose **Pause all capture** to stop, or use the mic on the bar to start offline. Locking Windows stops capture. Resume explicitly after unlocking. Launch at sign-in is a separate opt-in and always starts with the microphone off. Disable it before moving or removing the executable.
 
 | Say | Result |
 | --- | --- |
@@ -215,7 +246,9 @@ python tools/browser_test.py /tmp/opendive
 
 ## Build and verify
 
-The application uses the Go standard library. The release script uses the Python standard library for Win32 resources and packaging. Windows CI uses Go 1.27.5 and Python 3.15.3. The workflow pins each GitHub Action to a release commit and lists its version beside the pin.
+From `frontend`, run `npm ci` and `npm run build` with Node 24 to regenerate the checked-in JS and CSS. Go embeds the bundle. From the repository root run `python tools/island_test.py` with Playwright Chromium installed. Use `python tools/package.py --stitch` to build the separately named preview in `dist/stitch`. The standard build keeps the original filenames.
+
+The Windows application uses the Go modules pinned in go.mod and the embedded frontend. The release script uses the Python standard library for Win32 resources and packaging. Windows CI uses Go 1.27.5 and Python 3.15.3. The workflow pins each GitHub Action to a release commit and lists its version beside the pin.
 
 ```powershell
 go vet ./...

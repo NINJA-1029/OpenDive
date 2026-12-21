@@ -14,9 +14,18 @@ import (
 const (
 	trayCallback = 0x8001
 	trayOpen     = 0x8002
-	trayTitle    = "OpenDive.Tray.Host"
 	runKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
 )
+
+var trayTitle, trayLabel = func() (string, string) {
+	if autoSetup == "yes" {
+		return "OpenDive.Island.Tray.session1", "OpenDive Session"
+	}
+	if bundledWhisper == "yes" {
+		return "OpenDive.Island.Tray.voice1", "OpenDive Voice"
+	}
+	return "OpenDive.Island.Tray.stitch2", "OpenDive Stitch 2"
+}()
 
 func trayString(text string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(text)
@@ -26,24 +35,34 @@ func trayString(text string) *uint16 {
 // The named object lives only as long as its handles, including after a crash.
 // A second launch can request a window, never enable capture or pass a URL.
 func claimInstance() (func(), error) {
+	background := len(os.Args) == 2 && os.Args[1] == "--tray"
+	return claimDesktop(background, acquireDesktop, revealIsland, retryIsland)
+}
+
+func acquireDesktop() (func(), bool, error) {
 	h, _, err := winCore.NewProc("CreateMutexW").Call(0, 0, uintptr(unsafe.Pointer(trayString(`Local\OpenDive.Desktop`))))
 	if h == 0 {
-		return nil, err
+		return nil, false, err
 	}
-	release := func() { syscall.CloseHandle(syscall.Handle(h)) }
-	if err == syscall.ERROR_ALREADY_EXISTS {
-		defer release()
-		// A sign-in launch racing a manual launch must not steal focus.
-		if len(os.Args) == 2 && os.Args[1] == "--tray" {
-			return nil, nil
-		}
-		window, _, _ := winUI.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(trayString("STATIC"))), uintptr(unsafe.Pointer(trayString(trayTitle))))
-		if window != 0 {
-			winUI.NewProc("PostMessageW").Call(window, trayOpen, 0, 0)
-		}
-		return nil, nil
+	return func() { syscall.CloseHandle(syscall.Handle(h)) }, err == syscall.ERROR_ALREADY_EXISTS, nil
+}
+
+// Never forward a launch to the legacy tray. Its show action can launch
+// the full dashboard instead of the island.
+func revealIsland() bool {
+	window, _, _ := winUI.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(trayString("STATIC"))), uintptr(unsafe.Pointer(trayString(trayTitle))))
+	if window == 0 {
+		return false
 	}
-	return release, nil
+	ok, _, _ := winUI.NewProc("PostMessageW").Call(window, trayOpen, 0, 0)
+	return ok != 0
+}
+
+func retryIsland() bool {
+	body := trayString("Another copy of OpenDive is running or starting.\r\n\r\nOpen the hidden icons near the clock, right-click OpenDive and choose Quit OpenDive. Then click Retry to launch the island.\r\n\r\nCancel leaves the running copy open.")
+	title := trayString("OpenDive Island")
+	result, _, _ := winUI.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), 0x10035) // SETFOREGROUND | ICONWARNING | RETRYCANCEL
+	return result == 4                                                                                                           // IDRETRY
 }
 
 func startupCommand() string {
@@ -126,7 +145,7 @@ func trayMenu(h uintptr, s *service) {
 	add(3, 0, s.trayStatus())
 	add(0x800, 0, "")
 	items := []struct{ title, action string }{
-		{"&Open OpenDive", "open"}, {"&Listen offline", "listen"}, {"&Pause all capture", "pause"}, {"&Settings", "settings"}, {"&Quit OpenDive", "quit"},
+		{"&Show island", "show"}, {"Advanced &console", "open"}, {"&Pause all capture", "pause"}, {"&Settings", "settings"}, {"&Quit OpenDive", "quit"},
 	}
 	for n, item := range items {
 		add(0, uintptr(n+1), item.title)
@@ -197,7 +216,10 @@ func runTray(s *service, ready chan<- bool) {
 	data.size = uint32(unsafe.Sizeof(data))
 	var last string
 	update := func(refresh bool) bool {
-		tip := "OpenDive · " + s.trayStatus()
+		tip := trayLabel + " · " + s.trayStatus()
+		if s.island.ready.Load() && !s.islandLive.Load() {
+			tip = trayLabel + " · Basic mode (WebView2 unavailable) · " + s.trayStatus()
+		}
 		if !refresh && tip == last {
 			return true
 		}
@@ -246,7 +268,7 @@ func runTray(s *service, ready chan<- bool) {
 				s.trayAction("unlock")
 			}
 		case trayOpen:
-			s.trayAction("open")
+			s.trayAction("show")
 		case trayCallback:
 			switch l {
 			case 0x202, 0x205, 0x7b, 0x400, 0x401: // mouse, context menu or keyboard

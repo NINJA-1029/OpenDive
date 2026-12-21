@@ -26,8 +26,8 @@ func TestVoiceEventBridge(t *testing.T) {
 }
 func TestIslandDestination(t *testing.T) {
 	for vendor, want := range map[string]string{
-		"offline":                              "Commands only",
-		"":                                     "Commands only",
+		"offline":                              "Offline",
+		"":                                     "Offline",
 		"local":                                "OpenDive → Local server",
 		"openai":                               "OpenDive → OpenAI",
 		"responses":                            "OpenDive → OpenAI",
