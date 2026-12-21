@@ -97,7 +97,7 @@ function voiceUI(state={}) {
   announce('voiceAnswer', state.reply || '');
   const vendor = state.vendor || (allowCloud ? provider.vendor : 'offline');
   const questions = vendor!=='offline';
-  const cue = 'Say “OpenDive” for '+names[vendor]+' questions.';
+  const cue = 'Say “Lilly” or “OpenDive” for '+names[vendor]+' questions.';
   $('voiceHintMain').textContent = active ?
     (questions ? cue+' ' : 'Local commands only. ')+'Say “stop listening” to end.' :
     (questions ? 'Local commands run automatically. '+cue :

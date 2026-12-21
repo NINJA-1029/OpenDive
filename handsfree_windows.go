@@ -84,6 +84,13 @@ func speechSystemDir() (string, error) {
 }
 
 func continuousSpeech(ctx context.Context, onPhrase func(string)) error {
+	if bundledWhisper == "yes" {
+		return consoleWhisper(ctx, func(kind, text string) {
+			if kind == "final" && ctx.Err() == nil {
+				onPhrase(text)
+			}
+		})
+	}
 	return readPhrases(ctx, continuousScript, onPhrase)
 }
 
@@ -200,6 +207,11 @@ const commandGrammar = `
                 'volume up','volume down','pause music','resume music','next track','previous track'))
             $builder = [System.Speech.Recognition.GrammarBuilder]::new()
             $builder.Culture = $default.Culture
+            $cue = [System.Speech.Recognition.Choices]::new([string[]]@('Lilly','Lily','Open Dive'))
+            $prefix = [System.Speech.Recognition.GrammarBuilder]::new()
+            $prefix.Culture = $default.Culture
+            $prefix.Append($cue)
+            $builder.Append($prefix,0,1)
             $builder.Append($words)
             $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
         } catch { }

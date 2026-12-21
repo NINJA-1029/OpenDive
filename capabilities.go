@@ -86,7 +86,7 @@ func voiceCapabilityHelp() string {
 			examples = append(examples, c.Example)
 		}
 	}
-	return "Try " + strings.Join(examples, ", ") + ". Say OpenDive before typing or asking a question. Say stop listening to end the session."
+	return "Try " + strings.Join(examples, ", ") + ". Say Lilly or OpenDive before typing or asking a question. Say stop listening to end the session."
 }
 
 func consoleCapabilityHelp() string {

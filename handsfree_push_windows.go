@@ -25,7 +25,7 @@ type pcmFormat struct {
 }
 
 // Capture directly while the keys are held. Releasing the shortcut closes
-// the device before PowerShell starts, so startup latency cannot clip speech.
+// the device before decoding starts, so startup latency cannot clip speech.
 func holdSpeech(ctx context.Context, released <-chan struct{}) (string, error) {
 	pcm, err := captureHold(ctx, released)
 	if err != nil {
@@ -33,6 +33,20 @@ func holdSpeech(ctx context.Context, released <-chan struct{}) (string, error) {
 	}
 	if len(pcm) < 3200 {
 		return "", errors.New("hold Ctrl+Alt+V while speaking, then release the keys")
+	}
+	if bundledWhisper == "yes" {
+		dir, exe, err := whisperFiles()
+		if err != nil {
+			return "", err
+		}
+		r := decodeWhisper(ctx, dir, exe, pcm)
+		if r.err != nil {
+			return "", r.err
+		}
+		if r.kind != "final" {
+			return "", errors.New("no clear speech detected. Hold the keys and try again")
+		}
+		return r.text, nil
 	}
 	decode, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
