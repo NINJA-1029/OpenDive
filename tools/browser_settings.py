@@ -99,14 +99,23 @@ def check_settings(page):
     try:
         expect(page.locator("#quickAccess")).to_be_visible()
         page.locator("#quickAccess").press("Enter")
+        expect(page.locator("#accessPanel")).to_be_visible()
         expect(page.locator("#wholeDesktop")).not_to_be_checked()
         page.locator("#wholeDesktop").check()
         page.locator("#accessCancel").press("Enter")
+        expect(page.locator("#accessPanel")).to_be_hidden()
         assert not saved
+        # Cancel leaves the old checkbox checked until the next scope response.
+        # Wait for the reopened dialog before acting on its replacement controls.
         expect(page.locator("#quickAccess")).to_be_visible()
         page.locator("#quickAccess").press("Enter")
+        expect(page.locator("#accessPanel")).to_be_visible()
+        expect(page.locator("#wholeDesktop")).not_to_be_checked()
         page.locator("#wholeDesktop").check()
+        expect(page.locator("#outputs input:checked")).to_have_count(2)
         page.locator("#outputs input").last.uncheck()
+        expect(page.locator("#outputs input:checked")).to_have_count(1)
+        expect(page.locator("#outputs input").first).to_be_checked()
         expect(page.locator("#wholeDesktop")).not_to_be_checked()
         page.fill("#extraMask", "10, 20, 40, 50")
         page.locator("#accessForm button[type=submit]").press("Enter")

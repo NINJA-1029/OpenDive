@@ -130,6 +130,8 @@ type service struct {
 	revealBar         atomic.Bool
 	islandLive        atomic.Bool
 	watchWorkers      audioWorkers
+	monitorWake       chan struct{}
+	barActive         atomic.Int32
 	access            *accessControl
 	pinned            atomic.Bool
 	barWake, barPause bool // protected by startMu
@@ -333,6 +335,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		s.audio.cancel = cancel
 		s.audio.mu.Unlock()
 		finish := s.audio.workers.begin()
+		s.wakeMonitor()
 		s.startMu.Unlock()
 		defer s.startMu.Lock()
 		defer finish()
@@ -446,6 +449,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		})
 		s.detachTimer = timer
 	case "stream":
+		defer s.wakeMonitor()
 		s.endStream()
 		return struct{}{}, s.stream.startSelected(s.ctx, s.raw, r.ID, r.Text, r.FPS)
 	case "unstream":
@@ -458,6 +462,7 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		s.watch.stop()
 	case "handsfree":
 		s.handsFree(r.Enabled)
+		s.wakeMonitor()
 	case "grant":
 		return s.issueGrant(r, false)
 	case "revoke":
@@ -476,9 +481,11 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 			return nil, errors.New("turn off hands-free listening first")
 		}
 		s.audio.start(s.ctx, true, "")
+		s.wakeMonitor()
 	case "speak":
 		if strings.TrimSpace(r.Text) != "" {
 			s.audio.start(s.ctx, false, r.Text)
+			s.wakeMonitor()
 		}
 	case "windows":
 		wins, err := s.app.fx.windows()
@@ -599,40 +606,82 @@ func (s *service) expireController(now time.Time) bool {
 	return true
 }
 
+// Signals coalesce because consumers re-read current state. Never block a
+// recognition callback, the native tray thread, or an action holding a lock.
+func notifyChange(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (s *service) wakeMonitor() { notifyChange(s.monitorWake) }
+
+const activeInterval = 35 * time.Millisecond
+
+func (s *service) monitorInterval() time.Duration {
+	if s.barActive.Load() > 0 || s.islandWorkers.pending() != nil || s.assistant.status().Active || s.audio.workers.pending() != nil || s.stream.Status().Active {
+		return activeInterval
+	}
+	s.activity.mu.Lock()
+	running := s.activity.running != "" || s.activity.ticket != ""
+	s.activity.mu.Unlock()
+	if running {
+		return activeInterval
+	}
+	s.startMu.Lock()
+	probing := s.probeCancel != nil
+	s.startMu.Unlock()
+	if probing {
+		return activeInterval
+	}
+	if s.access != nil {
+		if g := s.access.current.Load(); g != nil && !g.session {
+			return max(0, min(time.Second, time.Until(g.until)))
+		}
+	}
+	return time.Second
+}
+
 func (s *service) monitor() {
-	tick := time.NewTicker(35 * time.Millisecond)
+	// The idle fallback guards against a missing browser heartbeat. Every
+	// capture or action start wakes the monitor before the next idle tick.
+	tick := time.NewTimer(0)
 	defer tick.Stop()
 	was := false
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
-		case now := <-tick.C:
-			if s.access != nil {
-				if g := s.access.current.Load(); g != nil && !g.validAt(now) {
-					s.startMu.Lock()
-					if s.access.current.CompareAndSwap(g, nil) {
-						s.stopLocked(true)
-					}
-					s.startMu.Unlock()
+		case <-s.monitorWake:
+		case <-tick.C:
+		}
+		now := time.Now()
+		if s.access != nil {
+			if g := s.access.current.Load(); g != nil && !g.validAt(now) {
+				s.startMu.Lock()
+				if s.access.current.CompareAndSwap(g, nil) {
+					s.stopLocked(true)
 				}
-			}
-			down := escapeDown()
-			if down && !was {
-				s.stop(true)
-			}
-			was = down
-			s.app.expire()
-			s.expireTask()
-			s.revoke("", true)
-			if !s.stream.Status().Active && (s.link.active() || s.watch.status().Active) {
-				s.disconnect()
-				s.watch.stop()
-			}
-			if s.expireController(now) {
-				return
+				s.startMu.Unlock()
 			}
 		}
+		down := escapeDown()
+		if down && !was {
+			s.stop(true)
+		}
+		was = down
+		s.app.expire()
+		s.expireTask()
+		s.revoke("", true)
+		if !s.stream.Status().Active && (s.link.active() || s.watch.status().Active) {
+			s.disconnect()
+			s.watch.stop()
+		}
+		if s.expireController(now) {
+			return
+		}
+		tick.Reset(s.monitorInterval())
 	}
 }
 
@@ -672,6 +721,7 @@ func main() {
 	defer cancel()
 	s := &service{ctx: ctx, quit: cancel, host: sock.Addr().String(), token: secret()}
 	s.askSession = autoSetup == "yes" && len(os.Args) == 1
+	s.monitorWake = make(chan struct{}, 1)
 	s.launchUI = openUI
 	s.saveTray = persistTray
 	s.raw = effects{listWindows, capture, planVision, perform}
@@ -717,6 +767,7 @@ func main() {
 		}
 		if s.access.read().Mic && !s.locked.Load() && !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
 			s.audio.start(ctx, true, "")
+			s.wakeMonitor()
 		}
 	})
 	<-ctx.Done()

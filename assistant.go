@@ -216,6 +216,7 @@ func (s *service) startVoice(r request, tray bool) error {
 	c.current = v
 	c.peak = 0
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
+	s.wakeMonitor()
 	recognize := conversationSpeech
 	if tray && bundledWhisper == "yes" {
 		recognize = islandSpeech

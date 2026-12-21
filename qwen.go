@@ -58,6 +58,7 @@ func (s *service) askQwen(parent context.Context, m islandMessage) (any, error) 
 	ctx, cancel := context.WithTimeout(parent, 85*time.Second)
 	s.barCancel = cancel
 	finish := s.islandWorkers.begin()
+	s.wakeMonitor()
 	s.startMu.Unlock()
 	defer finish()
 	defer cancel()

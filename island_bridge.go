@@ -158,6 +158,7 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 		if s.assistant.status().Active || s.stream.Status().Active || m.ID == "" || m.Title == "" {
 			return nil, errors.New("select a window and stop other capture first")
 		}
+		defer s.wakeMonitor()
 		return nil, s.stream.startSelected(s.ctx, s.raw, m.ID, m.Title, 2)
 	case "watch":
 		g := s.access.read()

@@ -178,6 +178,7 @@ func (s *service) reviewStep(ctx context.Context, op string, r request, owner st
 	a.cancel = cancel
 	a.mu.Unlock()
 	defer cancel()
+	s.wakeMonitor()
 	out, err := s.app.run(child, op, r)
 	a.mu.Lock()
 	defer a.mu.Unlock()

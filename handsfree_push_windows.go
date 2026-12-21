@@ -160,6 +160,7 @@ func watchPushToTalk(ctx context.Context, s *service) {
 		a.problem, a.transcript = "", ""
 		release = make(chan struct{})
 		finish := a.workers.begin()
+		s.wakeMonitor()
 		go func(gen int, latch <-chan struct{}) {
 			defer finish()
 			defer cancel()

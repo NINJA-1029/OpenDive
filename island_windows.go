@@ -125,8 +125,11 @@ func (s *service) barEvent(e voiceEvent, epoch uint64, reply chan<- string) {
 	// Typing while muted never starts capture or restores a model grant.
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	s.barCancel = cancel
+	s.barActive.Add(1)
+	s.wakeMonitor()
 	v = &conversation{screen: s.localScreen, focus: s.island.voiceFocus, act: s.permittedInput}
 	go func() {
+		defer s.barActive.Add(-1)
 		defer cancel()
 		answer := v.respond(ctx, q, "", e.focus)
 		if ctx.Err() == nil {
@@ -138,6 +141,15 @@ func (s *service) barEvent(e voiceEvent, epoch uint64, reply chan<- string) {
 func barTargetAlive(f voiceFocus) bool {
 	t, err := inspectWindowFrame(f.window)
 	return err == nil && t.thread == f.thread && t.pid == f.pid && t.processBorn == f.processBorn && t.owns(f.control)
+}
+
+// Native controls and registered hotkeys wake the thread immediately. Only
+// Go-side state changes need a timeout when there is no window input.
+func islandWaitMS(active bool) uintptr {
+	if active {
+		return 32
+	}
+	return 125
 }
 
 func (i *islandHost) run(ctx context.Context, s *service) {
@@ -308,14 +320,36 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	translate := winUI.NewProc("TranslateMessage")
 	dispatch := winUI.NewProc("DispatchMessageW")
 	show := winUI.NewProc("ShowWindow")
-	tick := time.NewTicker(32 * time.Millisecond)
-	defer tick.Stop()
-	visible := false
-	for {
+	wait := winUI.NewProc("MsgWaitForMultipleObjectsEx")
+	// Post WM_NULL on cancellation, including when cancellation races entry
+	// into the wait. Join the callback before the HWND can be destroyed.
+	posted := make(chan struct{})
+	stopWake := context.AfterFunc(ctx, func() {
+		defer close(posted)
+		winUI.NewProc("PostMessageW").Call(h, 0, 0, 0)
+	})
+	defer func() {
+		if !stopWake() {
+			<-posted
+		}
+	}()
+	visible, active := false, false
+	for ctx.Err() == nil {
+		// QS_ALLINPUT | MWMO_INPUTAVAILABLE (include already-seen messages).
+		result, _, _ := wait.Call(0, 0, islandWaitMS(active), 0x04ff, 0x0004)
+		if uint32(result) == 0xffffffff {
+			// Avoid a busy loop if the OS rejects the wait.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(32 * time.Millisecond):
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-tick.C:
+		default:
+			now := time.Now()
 			if epoch != s.stopEpoch.Load() || s.locked.Load() {
 				endEdit(false, !s.locked.Load())
 				response = nil
@@ -336,7 +370,7 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 				}
 			}
 			var m message
-			for {
+			for count := 0; count < 128 && ctx.Err() == nil; count++ {
 				ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1)
 				if ok == 0 {
 					break
@@ -475,6 +509,7 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 				response = nil
 			}
 			sharing := s.stream.Status().Active
+			active = state.Active || sharing || editing || drag || response != nil || focusRequested
 			if s.locked.Load() || hidden || (!pinned && !sharing && !focusRequested && !state.Active && !editing && !now.Before(until)) {
 				if visible {
 					show.Call(h, 0)
