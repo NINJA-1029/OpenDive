@@ -14,11 +14,13 @@ fixture = """
 <div id=root></div>
 <script nonce="testkey1">
 window.log=[];
+Object.defineProperty(navigator,"hardwareConcurrency",{value: 4});
 window.chrome??={};
 window.chrome.webview={postMessage(raw){
   const m=JSON.parse(raw);
   if(m.key!=='testkey1')throw Error('Missing session key');
   if(m.op==='size'){
+    window.lastSize=m;
     root.style.width=m.width+'px';
     root.style.height=m.height+'px';
   }else log.push(m)
@@ -56,6 +58,16 @@ with sync_playwright() as pw:
              window=False, input=True, allowMic=True)
     event(status=s)
     check("collapsed", 180, 44)
+    page.evaluate("window.orb = document.querySelector('.ai-orb')")
+    page.locator("main").hover()
+    assert page.evaluate("document.querySelector('main').classList.contains('light')")
+    page.locator(".state-hover").wait_for()
+    assert page.evaluate("window.lastSize.width===240")
+    assert page.evaluate("!window.lastSize.reduced && orb === document.querySelector('.ai-orb')")
+    page.mouse.move(1, 1)
+    page.locator(".state-collapsed").wait_for()
+    assert page.evaluate("window.lastSize.width===180")
+    assert page.evaluate("orb === document.querySelector('.ai-orb')")
     page.locator("main").hover()
     check("hover", 240, 48)
     page.get_by_text("Ask OpenDive").click()

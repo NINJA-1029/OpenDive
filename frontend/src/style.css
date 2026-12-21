@@ -396,30 +396,56 @@ p {
 .ai-orb-fluid {
   pointer-events: none;
 }
-.state-collapsed section,
-.state-hover section {
+
+:is(.state-collapsed, .state-hover) section {
   padding: 0 10px;
-  gap: 6px;
+  gap: 0;
+  container-type: inline-size;
 }
-.state-collapsed button.flex-1,
-.state-hover button.flex-1 {
+:is(.state-collapsed, .state-hover) button.flex-1 {
+  flex: 0 0 108px;
   font-size: 13px;
   font-weight: 500;
-  padding: 0 2px;
+  padding: 0;
   justify-content: center;
   background: transparent;
 }
-.state-collapsed .mic,
-.state-hover .mic {
+:is(.state-collapsed, .state-hover) .mic {
   padding: 3px;
 }
-.state-hover kbd {
-  white-space: nowrap;
-  font-size: 9px;
+:is(.state-collapsed, .state-hover) .ai-orb {
+  width: clamp(24px, calc(16px + 5cqw), 27px);
+  height: auto;
+  aspect-ratio: 1;
 }
-.state-hover .ai-orb {
-  width: 27px;
-  height: 27px;
+.shortcut {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  display: flex;
+  justify-content: center;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity 100ms ease,
+    transform 140ms ease;
+}
+.shortcut kbd {
+  font-size: 9px;
+  flex: none;
+}
+@container (min-width: 213px) {
+  .state-hover .shortcut {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  main.opendive-glass,
+  .shortcut {
+    transition: none;
+  }
 }
 .state-error section.panel {
   padding: 10px 14px;
@@ -431,4 +457,9 @@ p {
 .state-approval section.panel {
   gap: 8px;
   padding: 14px 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .light .shortcut {
+    transition: opacity 100ms ease, transform 140ms ease !important;
+  }
 }

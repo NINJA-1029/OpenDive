@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { animate, motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   Mic,
   Settings,
@@ -31,28 +31,11 @@ import {
 import { AudioWaveform } from "./AudioWaveform";
 import "./style.css";
 
-function useSize(view: View, light: boolean) {
-  const current = useRef<number[]>([180, 44, 22]);
+function useSize(view: View, reduced: boolean) {
   useLayoutEffect(() => {
-    const from = current.current;
-    const to = sizes[view];
-    function update(t: number) {
-      const [width, height, radius] = (current.current = to.map((v, i) =>
-        Math.round(from[i] + (v - from[i]) * t),
-      ));
-      send("size", { width, height, radius });
-    }
-    if (light) {
-      update(1);
-      return;
-    }
-    const ctrl = animate(0, 1, {
-      duration: 0.32,
-      ease: [0.22, 1, 0.36, 1],
-      onUpdate: update,
-    });
-    return () => ctrl.stop();
-  }, [view, light]);
+    const [width, height, radius] = sizes[view];
+    send("size", { width, height, radius, reduced });
+  }, [view, reduced]);
 }
 function Orb({ view }: { view: View }) {
   const pressed = useRef<[number, number]>([0, 0]);
@@ -125,7 +108,10 @@ function App() {
     "settings",
     "error",
   ].includes(view);
-  useSize(view, light);
+  useSize(view, !!reduced);
+  const compact = view === "hover" || view === "collapsed";
+  const leaveTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), [view]);
   function fail(e: unknown) {
     setError(e instanceof Error ? e.message : String(e));
     go("error");
@@ -380,7 +366,9 @@ function App() {
             >
               Ask OpenDive
             </button>
-            {view === "hover" && <kbd>Ctrl Alt T</kbd>}
+            <span className="shortcut">
+              <kbd>Ctrl Alt T</kbd>
+            </span>
             {mic}
           </>
         );
@@ -824,12 +812,18 @@ function App() {
   return (
     <main
       className={"opendive-glass state-" + view + (light ? " light" : "")}
-      style={{ borderRadius: sizes[view][2] }}
+      style={{ borderRadius: compact ? 999 : sizes[view][2] }}
       onPointerEnter={() => {
+        window.clearTimeout(leaveTimer.current);
         if (view === "collapsed") go("hover");
       }}
       onPointerLeave={() => {
-        if (view === "hover") go("collapsed");
+        if (view === "hover") {
+          window.clearTimeout(leaveTimer.current);
+          leaveTimer.current = window.setTimeout(() => {
+            if (useIsland.getState().view === "hover") go("collapsed");
+          }, 65);
+        }
       }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={async (e) => {
@@ -860,9 +854,9 @@ function App() {
         {s?.watch && <i title="AI sharing" className="bg-red-400" />}
       </div>
       <motion.section
-        key={view}
+        key={compact ? "compact" : view}
         className={panel ? "panel" : ""}
-        initial={light ? false : { opacity: 0, y: 3 }}
+        initial={light || compact ? false : { opacity: 0, y: 3 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22 }}
       >

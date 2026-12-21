@@ -22,14 +22,14 @@ var islandJS string
 var islandCSS string
 
 type islandPane struct {
-	h                     uintptr
-	web                   *edge.Chromium
-	anchor, grab          winPoint
-	rect                  winRect
-	drag                  bool
-	snapX, snapY          int
-	width, height, radius int
-	pinned                bool
+	h            uintptr
+	web          *edge.Chromium
+	anchor, grab winPoint
+	rect         winRect
+	drag         bool
+	snapX, snapY int
+	paneSize
+	pinned bool
 }
 
 func (p *islandPane) layout(pin bool) {
@@ -47,7 +47,7 @@ func (p *islandPane) layout(pin bool) {
 	if islandMonitorDPI.Find() == nil {
 		islandMonitorDPI.Call(mon, 0, uintptr(unsafe.Pointer(&dpi)), uintptr(unsafe.Pointer(&yDpi)))
 	}
-	scale := func(x int) int32 { return int32(math.Round(float64(x) * float64(max(dpi, 96)) / 96)) }
+	scale := func(x float64) int32 { return int32(math.Round(x * float64(max(dpi, 96)) / 96)) }
 	r := info.work
 	w, h := min(scale(p.width), r[2]-r[0]), min(scale(p.height), r[3]-r[1])
 	x, y := p.anchor.x-w/2, p.anchor.y
@@ -84,17 +84,25 @@ func (p *islandPane) layout(pin bool) {
 	if p.rect == rect && p.pinned == pin {
 		return
 	}
+	sameSize := p.rect.right-p.rect.left == w && p.rect.bottom-p.rect.top == h
+	samePin := p.pinned == pin
 	p.rect, p.pinned = rect, pin
 	after := ^uintptr(0)
 	flags := uintptr(0x10)
+	if samePin {
+		flags |= 4
+	} // SWP_NOZORDER
 	if !pin {
 		after = ^uintptr(1)
 	}
 	winUI.NewProc("SetWindowPos").Call(p.h, after, uintptr(x), uintptr(y), uintptr(w), uintptr(h), flags)
+	if sameSize {
+		return
+	}
 	d := uintptr(min(w, h, scale(p.radius*2)))
 	region, _, _ := winGDI.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(w+1), uintptr(h+1), d, d)
 	if region != 0 {
-		if ok, _, _ := winUI.NewProc("SetWindowRgn").Call(p.h, region, 1); ok == 0 {
+		if ok, _, _ := winUI.NewProc("SetWindowRgn").Call(p.h, region, 0); ok == 0 {
 			winGDI.NewProc("DeleteObject").Call(region)
 		}
 	}
@@ -183,7 +191,8 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 	if dwm.Find() == nil {
 		dwm.Call(h, 20, uintptr(unsafe.Pointer(&dark)), 4)
 	}
-	p := islandPane{h: h, web: web, width: 180, height: 44, radius: 22, snapX: 2, snapY: -1}
+	p := islandPane{h: h, web: web, paneSize: paneSize{180, 44, 22}, snapX: 2, snapY: -1}
+	morph := paneMotion{to: p.paneSize}
 	p.anchor, _ = winCursor()
 	p.layout(s.pinned.Load())
 	doc := `<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'nonce-` + key + `';style-src 'unsafe-inline';font-src data:;img-src data:;base-uri 'none';form-action 'none'"><style>` + islandCSS + `</style><div id=root></div><script nonce="` + key + `">` + islandJS + `</script>`
@@ -217,6 +226,7 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 	show := winUI.NewProc("ShowWindow")
 	tick := time.NewTicker(16 * time.Millisecond)
 	defer tick.Stop()
+	fast := false
 	replies := make(chan map[string]any, 16)
 	var target uintptr
 	front := func() uintptr { v, _, _ := getFront.Call(); return v }
@@ -234,7 +244,7 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 		target = 0
 	}
 	for ctx.Err() == nil {
-		now := <-tick.C
+		<-tick.C
 		for n := 0; n < 128; n++ {
 			if ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1); ok == 0 {
 				break
@@ -264,6 +274,7 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 			translate.Call(uintptr(unsafe.Pointer(&msg)))
 			dispatch.Call(uintptr(unsafe.Pointer(&msg)))
 		}
+		now := time.Now()
 		if broken || !ready && now.After(deadline) {
 			s.stop(true)
 			return false
@@ -275,8 +286,18 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 			target = front()
 		}
 		if size.Op != "" {
-			p.width, p.height, p.radius = max(44, min(640, size.Width)), max(44, min(520, size.Height)), max(12, min(32, size.Radius))
+			morph.target(now, size)
 			size = islandMessage{}
+		}
+		p.paneSize = morph.at(now)
+		moving := now.Before(morph.start.Add(morph.duration))
+		if moving != fast {
+			fast = moving
+			if moving {
+				tick.Reset(8 * time.Millisecond)
+			} else {
+				tick.Reset(16 * time.Millisecond)
+			}
 		}
 		m := urgent
 		urgent = islandMessage{}
