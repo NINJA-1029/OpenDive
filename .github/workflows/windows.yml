@@ -207,6 +207,34 @@ jobs:
             dist/README.md
             dist/SHA256SUMS.txt
 
+  voice-package:
+    name: Package Windows voice with local Whisper
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs: [regression, windows]
+    steps:
+      - *checkout
+      - *go
+      - *python
+      - name: Fetch pinned CPU runtime and English model
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist/voice-cache -Force
+          Invoke-WebRequest -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' -OutFile dist/voice-cache/whisper-bin-x64.zip
+          Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin' -OutFile dist/voice-cache/ggml-base.en-q5_1.bin
+      - name: Verify both hashes and build Session
+        run: python tools/package.py --auto
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenDiveSession-Windows-x64
+          if-no-files-found: error
+          path: |
+            dist/auto/OpenDiveSession.exe
+            dist/auto/whisper/
+            dist/auto/README.md
+            dist/auto/Go-LICENSE.txt
+            dist/auto/SHA256SUMS.txt
+
   # Keep the exact status name required by the main branch ruleset.
   verify:
     if: always()
