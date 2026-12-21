@@ -127,7 +127,11 @@ func visionRequest(ctx context.Context, p Provider, goal string, jpeg []byte, hi
 	if err != nil {
 		return nil, err
 	}
-	return modelRequest(ctx, p, visionRules, task, jpeg)
+	rules := visionRules
+	if ctx.Value(desktopContext{}) == true && p == localQwen() {
+		rules = desktopRules()
+	}
+	return modelRequest(ctx, p, rules, task, jpeg)
 }
 
 // Cloud is the original wire name for spoken-question consent. A loopback

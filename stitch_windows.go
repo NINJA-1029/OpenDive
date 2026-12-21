@@ -359,7 +359,7 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 						}
 					}
 				}
-				if m.Op == "advance" || m.Op == "mic" {
+				if m.Op == "advance" || m.Op == "mic" || (m.Op == "start" && m.ID == "primary") {
 					restore()
 				}
 				go func(m islandMessage) {
