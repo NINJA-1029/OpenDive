@@ -19,7 +19,7 @@ const (
 
 var trayTitle, trayLabel = func() (string, string) {
 	if autoSetup == "yes" {
-		return "OpenDive.Island.Tray.auto1", "OpenDive Auto"
+		return "OpenDive.Island.Tray.session1", "OpenDive Session"
 	}
 	if bundledWhisper == "yes" {
 		return "OpenDive.Island.Tray.voice1", "OpenDive Voice"

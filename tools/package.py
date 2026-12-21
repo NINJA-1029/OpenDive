@@ -15,7 +15,7 @@ ISLAND = __name__ == "__main__" and sys.argv[1:] == ["--island"]
 STITCH = __name__ == "__main__" and sys.argv[1:] == ["--stitch"]
 AUTO = __name__ == "__main__" and sys.argv[1:] == ["--auto"]
 VOICE = AUTO or __name__ == "__main__" and sys.argv[1:] == ["--voice"]
-NAME = "OpenDiveAuto" if AUTO else "OpenDiveVoice" if VOICE else "OpenDiveStitch" if STITCH else "OpenDiveIsland" if ISLAND else "OpenDive"
+NAME = "OpenDiveSession" if AUTO else "OpenDiveVoice" if VOICE else "OpenDiveStitch" if STITCH else "OpenDiveIsland" if ISLAND else "OpenDive"
 DIST = ROOT / "dist" / ("auto" if AUTO else "voice" if VOICE else "stitch" if STITCH else "island" if ISLAND else "")
 MANIFEST = (ROOT / "tools/windows.manifest").read_text(encoding="utf-8").encode()
 VERSION = ET.fromstring(MANIFEST).find("{*}assemblyIdentity").attrib["version"]
@@ -77,7 +77,7 @@ def version_info():
     fixed = pack("<13I", 0xFEEF04BD, 0x10000, *pair, *pair, 63, 0, 0x40004, 1, 0, 0, 0)
     strings = {
         "CompanyName": "OpenDive",
-        "FileDescription": "OpenDive Auto" if AUTO else "OpenDive Voice" if VOICE else "OpenDive Stitch Island" if STITCH else "OpenDive Island" if ISLAND else "OpenDive desktop assistant",
+        "FileDescription": "OpenDive Session" if AUTO else "OpenDive Voice" if VOICE else "OpenDive Stitch Island" if STITCH else "OpenDive Island" if ISLAND else "OpenDive desktop assistant",
         "FileVersion": VERSION,
         "InternalName": NAME,
         "OriginalFilename": f"{NAME}.exe",

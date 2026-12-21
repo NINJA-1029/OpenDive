@@ -56,8 +56,18 @@ with sync_playwright() as pw:
 
     s = dict(epoch=0, voice={"active": False}, stream={"active": False},
              window=False, input=True, allowMic=True, whisper=True, qwen=True)
+    event(status=dict(s, askSession=True, input=False, allowMic=False, qwen=False))
+    check("settings",460,256)
+    if os.getenv("ISLAND_SHOTS"):
+        page.locator("main").screenshot(path=f"{os.environ['ISLAND_SHOTS']}/launch.png")
+    assert not page.get_by_label("Low power").is_checked()
+    page.get_by_text("Customize").click()
+    assert page.locator('input:checked').count()==5
+    page.get_by_text("Allow until quit").click()
+    assert page.evaluate("['session','mic','window','input','qwen','pixels'].every(k=> log.filter(m=>m.op==='access').at(-1)[k])")
+    reply("access")
     event(status=s)
-    check("collapsed", 180, 44)
+    check("collapsed",180,44)
     event(status=dict(s, setup=dict(label="Ollama 24%", detail="Downloading Ollama", running=True)))
     page.get_by_text("Ollama 24%", exact=True).click()
     page.get_by_text("Pause setup", exact=True).click()
@@ -75,7 +85,7 @@ with sync_playwright() as pw:
     check("collapsed", 180, 44)
     page.evaluate("window.orb = document.querySelector('.ai-orb')")
     page.locator("main").hover()
-    assert page.evaluate("document.querySelector('main').classList.contains('light')")
+    assert not page.evaluate("document.querySelector('main').classList.contains('light')")
     page.locator(".state-hover").wait_for()
     assert page.evaluate("window.lastSize.width===240")
     assert page.evaluate("!window.lastSize.reduced && orb === document.querySelector('.ai-orb')")

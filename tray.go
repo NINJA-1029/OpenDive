@@ -127,6 +127,9 @@ func (s *service) trayAction(action string) {
 			s.activity.mu.Unlock()
 		}
 	case "quit":
+		if s.access != nil {
+			s.access.current.Store(nil)
+		}
 		s.detached.Store(true)
 		s.stopLocked(false)
 		s.quit()

@@ -167,6 +167,9 @@ func sampleInput(ctx context.Context, name string, consume func([]byte) error) e
 	if err != nil {
 		return err
 	}
+	return sampleDevice(ctx, api, id, consume)
+}
+func sampleDevice(ctx context.Context, api *syscall.LazyDLL, id uintptr, consume func([]byte) error) error {
 	format := pcmFormat{encoding: 1, channels: 1, rate: 16000, byteRate: 32000, alignment: 2, bits: 16}
 	var h uintptr
 	if code, _, _ := api.NewProc("waveInOpen").Call(uintptr(unsafe.Pointer(&h)), id, uintptr(unsafe.Pointer(&format)), 0, 0, 0); code != 0 {

@@ -66,8 +66,8 @@ function Orb({ view }: { view: View }) {
 }
 
 function App() {
-  const { view, status: s, device, generation } = useIsland();
-  const [low, setLow] = useState(navigator.hardwareConcurrency <= 4);
+  const { view, status: s, generation } = useIsland();
+  const [low, setLow] = useState(false);
   const reduced = useReducedMotion();
   const light = low || !!reduced;
   const [goal, setGoal] = useState("");
@@ -86,13 +86,22 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [access, setAccess] = useState({
-    mic: false,
-    input: false,
-    window: false,
-    qwen: false,
-    pixels: false,
-  });
+  const allAccess = {
+    mic: true,
+    input: true,
+    window: true,
+    qwen: true,
+    pixels: true,
+  };
+  const [access, setAccess] = useState(allAccess);
+  const [custom, setCustom] = useState(false);
+  const prompted = useRef(false);
+  function applySession(revoke = false) {
+    setNotice("");
+    void call("access", revoke ? {} : { ...access, session: true })
+      .then(() => go("collapsed"))
+      .catch((e) => setNotice(e.message));
+  }
   const cancel = useRef(0);
   const queue = useRef("");
   const previous = useRef({ active: false, capture: false });
@@ -182,6 +191,20 @@ function App() {
       go("collapsed");
       return;
     }
+    if (!prompted.current && s.askSession) {
+      prompted.current = true;
+      if (
+        !s.session &&
+        !s.allowMic &&
+        !s.input &&
+        !s.window &&
+        !s.qwen &&
+        !s.mic &&
+        !s.stream.active &&
+        view === "collapsed"
+      )
+        go("settings");
+    }
     if (stopPending) return;
     if (draining) {
       if (!s.draining) {
@@ -224,14 +247,29 @@ function App() {
     )
       send("blur");
     if (view === "collapsed") setNotice("");
-    if (view === "settings")
-      setAccess({
-        mic: !!s?.allowMic,
-        input: !!s?.input,
-        window: !!s?.window,
-        qwen: !!s?.qwen,
-        pixels: !!s?.qwen && !!s?.vision,
-      });
+    if (view === "settings") {
+      const current = !!(
+        s?.session ||
+        s?.allowMic ||
+        s?.input ||
+        s?.window ||
+        s?.qwen
+      );
+      setCustom(
+        current && !(s?.allowMic && s.input && s.window && s.qwen && s.vision),
+      );
+      setAccess(
+        !current
+          ? allAccess
+          : {
+              mic: !!s?.allowMic,
+              input: !!s?.input,
+              window: !!s?.window,
+              qwen: !!s?.qwen,
+              pixels: !!s?.qwen && !!s?.vision,
+            },
+      );
+    }
     if (view === "timeline") void call("history").then(setJobs).catch(fail);
     if (view === "command" && s?.window)
       void call("windows")
@@ -302,7 +340,7 @@ function App() {
   }
   function voice() {
     if (!s?.allowMic) {
-      setNotice("Enable mic, then click the mic again.");
+      setNotice("Allow mic access, then tap the mic.");
       go("settings");
       return;
     }
@@ -319,7 +357,7 @@ function App() {
       onClick={voice}
       onContextMenu={(e) => {
         e.preventDefault();
-        send("device");
+        go("settings");
       }}
     >
       <Mic size={18} />
@@ -500,54 +538,83 @@ function App() {
           <>
             <div className="row">
               {back}
-              <strong className="flex-1">Island settings</strong>
+              <strong className="flex-1">
+                {s?.session ? "Session access" : "Access until quit"}
+              </strong>
               <button onClick={() => send("dashboard")}>Advanced</button>
             </div>
-            <div className="row">
-              {(["mic", "input", "window"] as const).map((k, j) => (
-                <label key={k}>
-                  <input
-                    type="checkbox"
-                    checked={access[k]}
-                    onChange={(e) =>
-                      setAccess({
-                        ...access,
-                        [k]: e.target.checked,
-                        pixels:
-                          access.pixels && (k !== "window" || e.target.checked),
-                      })
-                    }
-                  />{" "}
-                  {["Mic", "App control", "Window capture"][j]}
-                </label>
-              ))}
+            <div className="session-options">
+              {custom ? (
+                <div className="permission-grid">
+                  {(["mic", "input", "window", "qwen", "pixels"] as const).map(
+                    (k, i) => (
+                      <label key={k}>
+                        <input
+                          type="checkbox"
+                          checked={access[k]}
+                          disabled={
+                            k === "pixels" && (!access.qwen || !access.window)
+                          }
+                          onChange={(e) => {
+                            const next = { ...access, [k]: e.target.checked };
+                            if (!next.qwen || !next.window) next.pixels = false;
+                            setAccess(next);
+                          }}
+                        />
+                        {
+                          [
+                            "Mic",
+                            "App control",
+                            "Capture window",
+                            "Local Qwen",
+                            "Share frames",
+                          ][i]
+                        }
+                      </label>
+                    ),
+                  )}
+                  <button
+                    onClick={() => {
+                      setAccess(allAccess);
+                      setCustom(false);
+                    }}
+                  >
+                    Select all
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="row">
+                    <strong>Mic, app control & local Qwen</strong>
+                    <button onClick={() => setCustom(true)}>Customize</button>
+                  </div>
+                  <p>
+                    Voice commands can act immediately. Qwen can see selected
+                    window frames when you share them.
+                  </p>
+                </>
+              )}
             </div>
-            <div className="row">
+            <div className="row session-audio">
+              <span title="Prefers a headset microphone, then Windows default">
+                <Mic size={15} /> Auto mic
+              </span>
+              <small>
+                {s?.whisper ? "Whisper · English" : "Windows speech"}
+              </small>
               <label>
                 <input
                   type="checkbox"
-                  checked={access.qwen}
-                  onChange={(e) =>
-                    setAccess({
-                      ...access,
-                      qwen: e.target.checked,
-                      pixels: access.pixels && e.target.checked,
-                    })
-                  }
-                />{" "}
-                Qwen via Ollama
+                  checked={low}
+                  onChange={(e) => setLow(e.target.checked)}
+                />
+                Low power
               </label>
-              <label title="Requires Window capture and Qwen">
-                <input
-                  type="checkbox"
-                  disabled={!access.qwen || !access.window}
-                  checked={access.pixels}
-                  onChange={(e) =>
-                    setAccess({ ...access, pixels: e.target.checked })
-                  }
-                />{" "}
-                Share frames
-              </label>
+            </div>
+            <div className="row">
+              <small className="flex-1" role="status">
+                {notice || setup?.detail || "Headset or Windows default"}
+              </small>
               <button
                 className="tile ml-auto"
                 disabled={checking}
@@ -575,46 +642,23 @@ function App() {
                       : "Check model"}
               </button>
             </div>
-            <small>
-              Replaces grants for 30 min. App control runs voice commands
-              immediately. Qwen gets addressed questions and approved frames.
-            </small>
             <div className="row">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={low}
-                  onChange={(e) => setLow(e.target.checked)}
-                />{" "}
-                Low power
-              </label>
-              <small>
-                {s?.whisper ? "Whisper · English" : "Windows speech"}
-              </small>
-              <button disabled={s?.mic} onClick={() => send("device")}>
-                Choose mic
-              </button>
-            </div>
-            <div className="row">
-              <small className="flex-1">
-                {notice ||
-                  (setup?.label && setup.detail) ||
-                  device ||
-                  setup?.detail ||
-                  "Local access only"}
-              </small>
+              {s?.session ? (
+                <button className="revoke" onClick={() => applySession(true)}>
+                  Revoke access
+                </button>
+              ) : (
+                <button onClick={() => go("collapsed")}>Not now</button>
+              )}
               {active ? (
                 stopBtn
               ) : (
-                <button
-                  className="primary"
-                  onClick={() =>
-                    void call("access", access)
-                      .then(() => go("collapsed"))
-                      .catch(fail)
-                  }
-                >
-                  Apply access
+                <button className="primary" onClick={() => applySession()}>
+                  {s?.session
+                    ? "Save changes"
+                    : Object.values(access).some(Boolean)
+                      ? "Allow until quit"
+                      : "Disable access"}
                 </button>
               )}
             </div>

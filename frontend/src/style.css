@@ -478,3 +478,62 @@ p {
 .state-settings small {
   line-height: 1.25;
 }
+
+.state-settings .session-options {
+  border-radius: 15px;
+  background: #ffffff09;
+  padding: 6px 12px 9px;
+  font-size: 14px;
+}
+.session-options p {
+  font:
+    13px/1.35 Inter,
+    sans-serif;
+  color: #bdc2d0;
+  margin: 0;
+}
+.session-options button {
+  color: #92b8ff;
+  padding: 4px;
+}
+.session-audio,
+.permission-grid {
+  font-size: 13px;
+}
+.session-audio span,
+.session-audio label,
+.permission-grid label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.permission-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  gap: 9px 5px;
+  padding: 5px 0;
+}
+.permission-grid button {
+  padding: 0;
+  justify-self: start;
+}
+.state-settings input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  accent-color: #5388ff;
+}
+.state-settings .revoke {
+  color: #ffadb6;
+}
+.state-settings button {
+  white-space: nowrap;
+}
+.state-settings .tile {
+  padding: 6px 10px;
+}
+.state-settings section.panel {
+  gap: 4px;
+  padding: 10px 16px;
+}

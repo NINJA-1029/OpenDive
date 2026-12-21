@@ -30,7 +30,7 @@ func (s *service) allowLocal(mic, input bool, epoch uint64) bool {
 	prev := s.access.current.Load()
 	next := grantSet{until: time.Now().Add(30 * time.Minute)}
 	if prev != nil {
-		if !time.Now().Before(prev.until) {
+		if !prev.validAt(time.Now()) {
 			return false
 		}
 		next = *prev

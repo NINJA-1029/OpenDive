@@ -8,11 +8,11 @@ import (
 )
 
 type islandMessage struct {
-	Key, Op, Goal, Ticket, ID, Title, View            string
-	Epoch                                             uint64
-	Seq                                               int
-	Width, Height, Radius                             int
-	Qwen, Pixels, Mic, Input, Window, Vision, Reduced bool
+	Key, Op, Goal, Ticket, ID, Title, View                     string
+	Epoch                                                      uint64
+	Seq                                                        int
+	Width, Height, Radius                                      int
+	Session, Qwen, Pixels, Mic, Input, Window, Vision, Reduced bool
 }
 
 func decodeIsland(raw, key string) (islandMessage, bool) {
@@ -38,7 +38,7 @@ func (s *service) islandSnapshot() map[string]any {
 	s.audio.mu.Unlock()
 	watch := s.watch.status()
 	return map[string]any{
-		"setup": s.setup.snapshot(), "epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
+		"session": g.session, "askSession": s.askSession, "setup": s.setup.snapshot(), "epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
 		"mic": mic || v.Active || s.hands.running(), "stream": s.stream.Status(),
 		"watch": watch.Active, "watchResult": watch.Result, "watchError": watch.Error,
 		"busy": busy, "running": running,
@@ -138,7 +138,11 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 		s.stopLocked(true)
 		s.access.paused.Store(false)
 		if p.Mic || p.Window || p.Input || p.Text {
-			s.access.current.Store(&grantSet{permissions: p, destination: dest, until: time.Now().Add(30 * time.Minute)})
+			g := &grantSet{permissions: p, destination: dest, session: m.Session && s.resident.Load()}
+			if !g.session {
+				g.until = time.Now().Add(30 * time.Minute)
+			}
+			s.access.current.Store(g)
 		}
 		return nil, nil
 	case "mic":

@@ -125,6 +125,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 
 type service struct {
 	islandWorkers     audioWorkers
+	askSession        bool
 	setup             modelSetup
 	revealBar         atomic.Bool
 	islandLive        atomic.Bool
@@ -180,7 +181,10 @@ func (s *service) stopLocked(key bool) <-chan struct{} {
 		s.access.workspace.clear()
 	}
 	if s.access != nil && (s.locked.Load() || s.detached.Load() || s.expired(time.Now()) && !s.resident.Load()) {
-		s.access.current.Store(nil)
+		g := s.access.current.Load()
+		if g == nil || !g.session || s.locked.Load() || !s.resident.Load() || s.ctx.Err() != nil {
+			s.access.current.Store(nil)
+		}
 	}
 	if s.barCancel != nil {
 		s.barCancel()
@@ -555,7 +559,7 @@ func (s *service) handler() http.Handler {
 		}
 		started := time.Now()
 		out, err := s.dispatch(r.Context(), op, input)
-		if s.access != nil && (op == "frame" || op == "start" || op == "advance" || op == "switch" || op == "steer" || op == "snapshot" || op == "windows") && (generation != s.access.current.Load() || generation != nil && !time.Now().Before(generation.until) || !s.safeScreen()) {
+		if s.access != nil && (op == "frame" || op == "start" || op == "advance" || op == "switch" || op == "steer" || op == "snapshot" || op == "windows") && (generation != s.access.current.Load() || generation != nil && !generation.validAt(time.Now()) || !s.safeScreen()) {
 			out = nil
 			err = needAccess
 		}
@@ -605,7 +609,7 @@ func (s *service) monitor() {
 			return
 		case now := <-tick.C:
 			if s.access != nil {
-				if g := s.access.current.Load(); g != nil && !now.Before(g.until) {
+				if g := s.access.current.Load(); g != nil && !g.validAt(now) {
 					s.startMu.Lock()
 					if s.access.current.CompareAndSwap(g, nil) {
 						s.stopLocked(true)
@@ -667,6 +671,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &service{ctx: ctx, quit: cancel, host: sock.Addr().String(), token: secret()}
+	s.askSession = autoSetup == "yes" && len(os.Args) == 1
 	s.launchUI = openUI
 	s.saveTray = persistTray
 	s.raw = effects{listWindows, capture, planVision, perform}
