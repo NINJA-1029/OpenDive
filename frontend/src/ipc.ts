@@ -31,6 +31,7 @@ export type Status = {
   setup?: { label: string; detail: string; running: boolean; retry: boolean };
   askSession?: boolean;
   session?: boolean;
+  remembered?: boolean;
   epoch: number;
   locked: boolean;
   paused: boolean;

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -43,6 +46,7 @@ func init() {
 		return ds
 	}
 	sampleDesktop = sampleMonitor
+	primaryImage = capturePrimary
 }
 func (s *service) exclusions() ([2]winRect, error) {
 	var out [2]winRect
@@ -66,49 +70,89 @@ func (s *service) exclusions() ([2]winRect, error) {
 	}
 	return out, nil
 }
-func sampleMonitor(ctx context.Context, s *service, d display) (grid, error) {
+func capturePrimary(ctx context.Context, s *service, g *grantSet) ([]byte, error) {
+	for _, d := range monitors() {
+		if d.X != 0 || d.Y != 0 || d.W <= 0 || d.H <= 0 {
+			continue
+		}
+		longest := max(1440, d.W, d.H)
+		w, h := max(1, d.W*1440/longest), max(1, d.H*1440/longest)
+		raw, omit, err := monitorPixels(ctx, s, d, uintptr(w), uintptr(h))
+		if err != nil {
+			return nil, err
+		}
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for i := 0; i < len(raw); i += 4 {
+			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = raw[i+2], raw[i+1], raw[i], 255
+		}
+		for _, r := range omit {
+			if r != (winRect{}) {
+				cover(img, image.Rect(int(r.left)*w/d.W, int(r.top)*h/d.H, int(r.right)*w/d.W, int(r.bottom)*h/d.H))
+			}
+		}
+		if err := protectImage(ctx, img, g.Mask); err != nil {
+			return nil, err
+		}
+		if _, err := selected([]string{d.ID}, monitors()); err != nil {
+			return nil, err
+		}
+		var out bytes.Buffer
+		err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 87})
+		return out.Bytes(), err
+	}
+	return nil, layoutChanged
+}
+
+func monitorPixels(ctx context.Context, s *service, d display, cols, rows uintptr) ([]byte, [2]winRect, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	omit, err := s.exclusions()
 	if err != nil {
-		return grid{}, err
+		return nil, [2]winRect{}, err
 	}
 	dc, _, _ := winUI.NewProc("GetDC").Call(0)
 	if dc == 0 {
-		return grid{}, needAccess
+		return nil, [2]winRect{}, needAccess
 	}
 	defer winUI.NewProc("ReleaseDC").Call(0, dc)
-	// Keep a coarse, local-only brightness map. Never copy a rectangular
+	// Never copy a rectangular
 	// virtual desktop containing pixels from an unselected monitor.
 	mem, _, _ := winGDI.NewProc("CreateCompatibleDC").Call(dc)
 	if mem == 0 {
-		return grid{}, needAccess
+		return nil, [2]winRect{}, needAccess
 	}
 	defer winGDI.NewProc("DeleteDC").Call(mem)
 	bmp, _, _ := winGDI.NewProc("CreateCompatibleBitmap").Call(dc, cols, rows)
 	if bmp == 0 {
-		return grid{}, needAccess
+		return nil, [2]winRect{}, needAccess
 	}
 	defer winGDI.NewProc("DeleteObject").Call(bmp)
 	sel := winGDI.NewProc("SelectObject")
 	old, _, _ := sel.Call(mem, bmp)
 	if old == 0 {
-		return grid{}, needAccess
+		return nil, [2]winRect{}, needAccess
 	}
 	if ok, _, _ := winGDI.NewProc("SetStretchBltMode").Call(mem, 3); ok == 0 {
-		return grid{}, needAccess
+		return nil, [2]winRect{}, needAccess
 	}
 	ok, _, _ := winGDI.NewProc("StretchBlt").Call(mem, 0, 0, cols, rows, dc, uintptr(d.X), uintptr(d.Y), uintptr(d.W), uintptr(d.H), 0xcc0020)
 	sel.Call(mem, old)
 	if ok == 0 {
-		return grid{}, needAccess
+		return nil, [2]winRect{}, needAccess
 	}
-	var raw [cols * rows * 4]byte
-	hdr := dibHeader{size: 40, width: cols, height: -rows, planes: 1, bpp: 32}
+	raw := make([]byte, cols*rows*4)
+	hdr := dibHeader{size: 40, width: int32(cols), height: -int32(rows), planes: 1, bpp: 32}
 	n, _, _ := winGDI.NewProc("GetDIBits").Call(mem, bmp, 0, rows, uintptr(unsafe.Pointer(&raw[0])), uintptr(unsafe.Pointer(&hdr)), 0)
 	after, err := s.exclusions()
 	if n != rows || err != nil || after != omit || ctx.Err() != nil {
-		return grid{}, needAccess
+		return nil, [2]winRect{}, needAccess
+	}
+	return raw, omit, nil
+}
+func sampleMonitor(ctx context.Context, s *service, d display) (grid, error) {
+	raw, omit, err := monitorPixels(ctx, s, d, cols, rows)
+	if err != nil {
+		return grid{}, err
 	}
 	var frame grid
 	count := 0

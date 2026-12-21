@@ -19,6 +19,7 @@ type grantSet struct {
 	permissions
 	destination Provider
 	until       time.Time
+	remembered  bool
 	session     bool // Explicit local island approval, held only by this process.
 }
 

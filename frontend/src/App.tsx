@@ -77,7 +77,10 @@ function App() {
   const [windows, setWindows] = useState<Win[]>([]);
   const [id, setId] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [vision, setVision] = useState(false);
+  const [visionChoice, setVision] = useState<boolean>();
+  const vision = !!s?.vision && (visionChoice ?? !!s?.qwen);
+  const [remember, setRemember] = useState(true);
+  const primary = vision && s?.qwen && s.session && !id;
   const [pause, setPause] = useState(false);
   const [stopPending, setStopping] = useState(false);
   const [draining, setDraining] = useState(false);
@@ -98,7 +101,10 @@ function App() {
   const prompted = useRef(false);
   function applySession(revoke = false) {
     setNotice("");
-    void call("access", revoke ? {} : { ...access, session: true })
+    void call(
+      "access",
+      revoke ? { session: true } : { ...access, session: true, remember },
+    )
       .then(() => go("collapsed"))
       .catch((e) => setNotice(e.message));
   }
@@ -140,7 +146,7 @@ function App() {
     setAsking(false);
     action.current = false;
     setEdit("");
-    setVision(false);
+    setVision(undefined);
     setWindows([]);
     setId("");
     setJobs([]);
@@ -248,6 +254,7 @@ function App() {
       send("blur");
     if (view === "collapsed") setNotice("");
     if (view === "settings") {
+      setRemember(s?.session ? !!s.remembered : true);
       const current = !!(
         s?.session ||
         s?.allowMic ||
@@ -288,6 +295,7 @@ function App() {
     if (op === "start" && !text.trim()) return;
     if (
       op === "start" &&
+      !primary &&
       !s?.input &&
       !/^(help|what can you do\??)$/i.test(text.trim())
     ) {
@@ -299,12 +307,16 @@ function App() {
     action.current = true;
     setBusy(true);
     const nonce = cancel.current;
-    go(op === "advance" ? "executing" : "thinking");
+    go(
+      op === "advance" || (op === "start" && primary && s?.input)
+        ? "executing"
+        : "thinking",
+    );
     try {
       let result = await call(op, {
         goal: text.trim(),
-        id,
-        vision,
+        id: primary && op === "start" ? "primary" : id,
+        vision: op !== "ask" && vision,
         ticket: review?.ticket,
       });
       if (cancel.current !== nonce) return;
@@ -322,7 +334,7 @@ function App() {
       setQueued(false);
       setReview(result);
       go(
-        op === "ask"
+        op === "ask" || result.detail === "Qwen3-VL · local answer"
           ? "timeline"
           : result.phase === "done"
             ? "success"
@@ -401,7 +413,11 @@ function App() {
       value={id}
       onChange={(e) => setId(e.target.value)}
     >
-      <option value="">Choose a window</option>
+      <option value="">
+        {vision && s?.qwen && s.session
+          ? "Desktop · primary"
+          : "Choose a window"}
+      </option>
       {windows.map((w) => (
         <option key={w.id} value={w.id}>
           {w.title}
@@ -520,7 +536,9 @@ function App() {
                 {s?.paused
                   ? "Access paused"
                   : vision
-                    ? "Review sharing"
+                    ? s?.qwen
+                      ? "Local Ollama"
+                      : "Review sharing"
                     : "Local · review first"}
               </small>
               <button
@@ -528,7 +546,8 @@ function App() {
                 disabled={active || !goal.trim() || !s || s.paused}
                 onClick={() => run("start")}
               >
-                Submit <ArrowUp size={16} />
+                {primary && s?.input ? "Run on desktop" : "Submit"}{" "}
+                <ArrowUp size={16} />
               </button>
             </div>
           </>
@@ -539,7 +558,14 @@ function App() {
             <div className="row">
               {back}
               <strong className="flex-1">
-                {s?.session ? "Session access" : "Access until quit"}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => setRemember(e.target.checked)}
+                  />{" "}
+                  Remember access
+                </label>
               </strong>
               <button onClick={() => send("dashboard")}>Advanced</button>
             </div>
@@ -589,8 +615,8 @@ function App() {
                     <button onClick={() => setCustom(true)}>Customize</button>
                   </div>
                   <p>
-                    Voice commands can act immediately. Qwen can see selected
-                    window frames when you share them.
+                    Voice and desktop tasks act automatically. Local Qwen sees
+                    masked images. Esc stops control.
                   </p>
                 </>
               )}
@@ -643,7 +669,7 @@ function App() {
               </button>
             </div>
             <div className="row">
-              {s?.session ? (
+              {s?.session || s?.paused ? (
                 <button className="revoke" onClick={() => applySession(true)}>
                   Revoke access
                 </button>
@@ -657,7 +683,9 @@ function App() {
                   {s?.session
                     ? "Save changes"
                     : Object.values(access).some(Boolean)
-                      ? "Allow until quit"
+                      ? remember
+                        ? "Allow & remember"
+                        : "Allow until quit"
                       : "Disable access"}
                 </button>
               )}
@@ -693,7 +721,7 @@ function App() {
             {orb}
             <button
               className="flex-1 truncate"
-              disabled={stopPending || draining}
+              disabled={stopPending || draining || (busy && primary)}
               onClick={() => go("timeline")}
             >
               {stopPending || draining
@@ -703,7 +731,7 @@ function App() {
                     ? asking
                       ? "Asking Qwen…"
                       : "Preparing review…"
-                    : "Running approved step…"
+                    : "Running desktop task…"
                   : "Starting microphone…"}
             </button>
             {stopBtn}
@@ -846,7 +874,7 @@ function App() {
                       title="Load for review"
                       onClick={() => {
                         setGoal(j.goal);
-                        setVision(false);
+                        setVision(undefined);
                         go("command");
                       }}
                     >
@@ -929,7 +957,7 @@ function App() {
                   title="Review Ctrl+Z in the same window"
                   onClick={() => {
                     setGoal("press ctrl+z");
-                    setVision(false);
+                    setVision(undefined);
                     go("command");
                   }}
                 >

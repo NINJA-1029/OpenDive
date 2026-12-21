@@ -685,7 +685,13 @@ func (s *service) monitor() {
 	}
 }
 
+var standardUser = func() bool { return true }
+
 func main() {
+	if !standardUser() {
+		showError("OpenDive requires a standard Windows session. Launch without Run as administrator.")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--diagnostics" {
 		showError((&service{}).report(false))
 		return
@@ -728,6 +734,9 @@ func main() {
 	if runtime.GOOS == "windows" {
 		s.access = &accessControl{check: inspectPrivacy}
 		s.raw = s.guardEffects(s.raw)
+		if len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "--tray" {
+			s.access.restoreIslandAccess()
+		}
 	}
 	s.app.fx = s.raw
 	s.app.fx.capture = func(ctx context.Context, id string) ([]byte, error) { return s.stream.Snapshot(ctx, s.raw, id) }

@@ -8,11 +8,11 @@ import (
 )
 
 type islandMessage struct {
-	Key, Op, Goal, Ticket, ID, Title, View                     string
-	Epoch                                                      uint64
-	Seq                                                        int
-	Width, Height, Radius                                      int
-	Session, Qwen, Pixels, Mic, Input, Window, Vision, Reduced bool
+	Key, Op, Goal, Ticket, ID, Title, View                               string
+	Epoch                                                                uint64
+	Seq                                                                  int
+	Width, Height, Radius                                                int
+	Remember, Session, Qwen, Pixels, Mic, Input, Window, Vision, Reduced bool
 }
 
 func decodeIsland(raw, key string) (islandMessage, bool) {
@@ -38,7 +38,7 @@ func (s *service) islandSnapshot() map[string]any {
 	s.audio.mu.Unlock()
 	watch := s.watch.status()
 	return map[string]any{
-		"session": g.session, "askSession": s.askSession, "setup": s.setup.snapshot(), "epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
+		"remembered": g.remembered, "session": g.session, "askSession": s.askSession, "setup": s.setup.snapshot(), "epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
 		"mic": mic || v.Active || s.hands.running(), "stream": s.stream.Status(),
 		"watch": watch.Active, "watchResult": watch.Result, "watchError": watch.Error,
 		"busy": busy, "running": running,
@@ -100,10 +100,19 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 				return nil, needAccess
 			}
 			r.Provider = g.destination
+			if m.ID == "primary" && g.session && g.destination == localQwen() {
+				return s.askQwen(ctx, m)
+			}
 		}
 		out, _, err := s.reviewStep(ctx, m.Op, r, "", &m.Epoch)
 		if err != nil {
 			return nil, err
+		}
+		if out.Phase == "share" && out.Ticket != "" && s.access.sends(localQwen(), true) && s.safeScreen() {
+			out, _, err = s.reviewStep(ctx, "advance", request{Mode: "drive", Ticket: out.Ticket}, "", &m.Epoch)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if m.Epoch != s.stopEpoch.Load() || out.Image != "" && (!s.access.read().Window || !s.safeScreen()) {
 			return nil, needAccess
@@ -134,17 +143,26 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 		if err := s.validateScope(p); err != nil {
 			return nil, err
 		}
+		enabled := p.Mic || p.Window || p.Input || p.Text
+		remember := enabled && m.Remember && m.Session && s.resident.Load()
+		var saveErr error
+		if m.Remember || old.remembered || m.Session {
+			saveErr = saveIslandAccess(p, remember)
+			if saveErr != nil && enabled {
+				return nil, saveErr
+			}
+		}
 		s.access.current.Store(nil)
 		s.stopLocked(true)
 		s.access.paused.Store(false)
-		if p.Mic || p.Window || p.Input || p.Text {
-			g := &grantSet{permissions: p, destination: dest, session: m.Session && s.resident.Load()}
+		if enabled {
+			g := &grantSet{remembered: remember, permissions: p, destination: dest, session: m.Session && s.resident.Load()}
 			if !g.session {
 				g.until = time.Now().Add(30 * time.Minute)
 			}
 			s.access.current.Store(g)
 		}
-		return nil, nil
+		return nil, saveErr
 	case "mic":
 		if s.access.paused.Load() {
 			return nil, needAccess

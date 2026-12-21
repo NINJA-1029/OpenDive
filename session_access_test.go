@@ -6,6 +6,9 @@ import (
 )
 
 func TestSessionAccessLifetime(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("AppData", dir)
 	s := trayFixture(t)
 	s.detached.Store(true)
 	s.resident.Store(true)
