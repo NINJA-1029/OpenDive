@@ -6,7 +6,8 @@ OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on 
 
 ## Get started
 
-1. Quit any older copy from the Windows tray. Extract the ZIP and run **OpenDive.exe** as a standard user on Windows x64. This preview is unsigned. Check its origin before running.
+1. Extract the ZIP to a new folder. Run **OpenDiveIsland.exe** in the Island preview (standard package **OpenDive.exe**) as a standard user on Windows x64. This preview is unsigned. Check its origin before running.
+   If a different copy is running, right-click its tray icon near the clock, choose **Quit OpenDive**, then click **Retry**. Closing the browser may leave the old app running. Check that the tray tooltip begins with **OpenDive Island**.
 2. The small floating bar appears at the top center of the active display with the microphone off. Drag the cursor icon to move it. Click the field, type `open calculator` and press Enter. Grant local command access when prompted. Supported commands run immediately in the foreground app.
 3. For voice, click the microphone and choose **Allow mic + local commands (30 min)**. Wait for the dotted waveform and say “open calculator”. You can also choose microphone only and try “what time is it”. The waveform shows recent input levels during offline listening. The white square stops listening. Adding permission to a current session keeps its original expiry. The bar does not grant screen or cloud access.
 4. Use an English Windows desktop speech pack and enable microphone access for desktop apps. If there is no signal, stop listening and right-click the inactive mic to select your input. Click again to restart. Voice typing still requires “OpenDive type” before the text.
@@ -214,6 +215,8 @@ python tools/browser_test.py /tmp/opendive
 ```
 
 ## Build and verify
+
+Use `python tools/package.py --island` to build the separately named preview in `dist/island`. The standard build keeps the original filenames.
 
 The application uses the Go standard library. The release script uses the Python standard library for Win32 resources and packaging. Windows CI uses Go 1.27.5 and Python 3.15.3. The workflow pins each GitHub Action to a release commit and lists its version beside the pin.
 

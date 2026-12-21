@@ -1,6 +1,7 @@
 """Build OpenDive for Windows x64 using only Go and the Python standard library."""
 
 import hashlib
+import sys
 import os
 from pathlib import Path
 from struct import pack, pack_into
@@ -10,7 +11,9 @@ import zipfile
 import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
-DIST = ROOT / "dist"
+ISLAND = __name__ == "__main__" and sys.argv[1:] == ["--island"]
+NAME = "OpenDiveIsland" if ISLAND else "OpenDive"
+DIST = ROOT / "dist" / ("island" if ISLAND else "")
 MANIFEST = (ROOT / "tools/windows.manifest").read_text(encoding="utf-8").encode()
 VERSION = ET.fromstring(MANIFEST).find("{*}assemblyIdentity").attrib["version"]
 
@@ -71,10 +74,10 @@ def version_info():
     fixed = pack("<13I", 0xFEEF04BD, 0x10000, *pair, *pair, 63, 0, 0x40004, 1, 0, 0, 0)
     strings = {
         "CompanyName": "OpenDive",
-        "FileDescription": "OpenDive desktop assistant",
+        "FileDescription": "OpenDive Island" if ISLAND else "OpenDive desktop assistant",
         "FileVersion": VERSION,
-        "InternalName": "OpenDive",
-        "OriginalFilename": "OpenDive.exe",
+        "InternalName": NAME,
+        "OriginalFilename": f"{NAME}.exe",
         "ProductName": "OpenDive",
         "ProductVersion": VERSION,
     }
@@ -130,8 +133,8 @@ def coff():
 
 
 def main():
-    DIST.mkdir(exist_ok=True)
-    exe = DIST / "OpenDive.exe"
+    DIST.mkdir(parents=True, exist_ok=True)
+    exe = DIST / f"{NAME}.exe"
     obj = ROOT / "opendive_windows_amd64.syso"
     env = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0", GOAMD64="v1")
     goroot = Path(subprocess.check_output(["go", "env", "GOROOT"], cwd=ROOT, text=True).strip())
@@ -152,7 +155,7 @@ def main():
     hashes = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
     checksums = DIST / "SHA256SUMS.txt"
     checksums.write_bytes(hashes.encode())
-    archive = DIST / "OpenDive-Windows-x64.zip"
+    archive = DIST / f"{NAME}-Windows-x64.zip"
     with zipfile.ZipFile(archive, "w") as bundle:
         for path in [*files, checksums]:
             entry = zipfile.ZipInfo(path.name, (2026, 1, 1, 0, 0, 0))
