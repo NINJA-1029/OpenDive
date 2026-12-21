@@ -86,8 +86,8 @@ const studio = (() => {
     $('autosubmit').disabled = locked;
     $('mic').disabled = locked || handsfree;
     $('submit').disabled = locked || (listening && !handsfree);
-    $('voiceHint').textContent = handsfree ? 'Listening for “OpenDive” on this PC. Say “OpenDive stop” to interrupt.' :
-      'Say “OpenDive” followed by a command. Speech recognition runs on this PC.';
+    $('voiceHint').textContent = handsfree ? 'Listening for “Lilly” or “OpenDive” on this PC. Say “Lilly stop” to interrupt.' :
+      'Say “Lilly” or “OpenDive” followed by a command. Speech recognition runs on this PC.';
   }
   function clearImage() {
     clearTimeout(timer);

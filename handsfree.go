@@ -15,8 +15,8 @@ import (
 	"unicode/utf8"
 )
 
-// Anchoring the wake phrase keeps ordinary mentions out of the task queue.
-var wakePrefix = regexp.MustCompile(`(?i)^open[[:space:]]*dive(?:[[:space:][:punct:]—–]+|$)`)
+// Lily and Lilly sound identical to the English recognizer. Anchoring the wake phrase keeps ordinary mentions out of the task queue.
+var wakePrefix = regexp.MustCompile(`(?i)^(?:lilly|lily|open[[:space:]]*dive)(?:[[:space:][:punct:]—–]+|$)`)
 
 func wakeCommand(phrase string) (string, bool) {
 	phrase = strings.TrimSpace(phrase)

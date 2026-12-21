@@ -149,7 +149,7 @@
           </details>
           <details class="panel" id="voicePanel">
             <summary class="row top"><h2 data-icon="mic">Wake-word dictation</h2><span id="voiceBadge" class="tag">Off</span></summary>
-            <p id="voiceHint">Say “OpenDive” followed by a command. Say “OpenDive stop” to interrupt. Speech recognition runs on this PC.</p>
+            <p id="voiceHint">Say “Lilly” or “OpenDive” followed by a command. Say “Lilly stop” to interrupt. Speech recognition runs on this PC.</p>
             <label class="check"><input type="checkbox" id="autosubmit">Send voice commands for review</label>
             <button id="listenButton">Start listening</button>
           </details>
@@ -257,7 +257,7 @@
         <p id="connectionFeedback" role="status"></p>
         <div id="cloudGroup">
           <label class="check"><input type="checkbox" id="cloudVoice">Use this provider for spoken questions</label>
-          <p>Say “OpenDive” before each question. The provider receives your question and recent context as text. Anyone nearby can use this cue. Filtering can miss private details.</p>
+          <p>Say “Lilly” or “OpenDive” before each question. The provider receives your question and recent context as text. Anyone nearby can use this cue. Filtering can miss private details.</p>
         </div>
         <p>Review screenshots before sharing. Live can send changed frames automatically.</p>
       </div>
@@ -288,9 +288,9 @@
         <button type="button" id="testAudio">Test playback</button>
         <button type="button" id="applyAudio">Apply devices now</button>
         <p role="status" id="audioResult"></p>
-        <p>In Notepad, say “OpenDive start draft”. Say “scratch that”, “replace last phrase with …”, “new paragraph”, “comma”, “period”, “literal …”, “insert draft” or “discard”. Keep focus in the same editor.</p>
+        <p>In Notepad, say “Lilly start draft”. Say “scratch that”, “replace last phrase with …”, “new paragraph”, “comma”, “period”, “literal …”, “insert draft” or “discard”. Keep focus in the same editor.</p>
         <label><input id="longPause" type="checkbox"> Allow longer pauses between words (1 second)</label>
-        <label><input id="requireWake" type="checkbox"> Require “OpenDive” before automatic commands. Stop stays available. Draft dictation remains continuous.</label>
+        <label><input id="requireWake" type="checkbox"> Require “Lilly” or “OpenDive” before automatic commands. Stop stays available. Draft dictation remains continuous.</label>
         <label>Continuous replies<select id="replyMode">
           <option value="spoken">Spoken</option><option value="captions">Captions only</option>
           <option value="short">Short spoken answer</option>
@@ -300,7 +300,7 @@
         <p>Ctrl+Alt+T focuses the command field. Ctrl+Alt+H hides or reveals the bar. Hiding keeps capture active. Esc stops it.</p>
         <label class="check"><input type="checkbox" id="autoFloat" checked>Minimize to the island when listening starts</label>
         <label class="check"><input type="checkbox" id="speak">Speak console replies aloud</label>
-        <p>Voice commands run automatically, even in Preview. Say “OpenDive” before typing or asking a model. Anyone nearby can speak. Say “stop listening” or press Esc to stop.</p>
+        <p>In Voice and Session builds, continuous listening uses local English Whisper. Voice commands run automatically, even in Preview. Say “Lilly” or “OpenDive” before typing or asking a model. Anyone nearby can speak. Say “stop listening” or press Esc to stop.</p>
         <p>For one command, hold Ctrl + Alt + V or toggle dictation with Ctrl + Alt + Space.</p>
       </details>
       <details id="traySettings" hidden>

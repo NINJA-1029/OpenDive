@@ -18,6 +18,21 @@ func init() {
 	}
 }
 
+// The dashboard honors the selected input. The island keeps its own
+// headset routing and discards a partial utterance on device changes.
+func consoleWhisper(ctx context.Context, event func(string, string)) error {
+	dir, exe, err := whisperFiles()
+	if err != nil {
+		return err
+	}
+	mic := choices().Mic
+	return liveWhisper(ctx, func(ctx context.Context, accept func([]byte) error) error {
+		return sampleInput(ctx, mic, accept)
+	}, func(ctx context.Context, pcm []byte) whisperResult {
+		return decodeWhisper(ctx, dir, exe, pcm)
+	}, event)
+}
+
 func islandSpeech(ctx context.Context, event func(string, string)) error {
 	dir, exe, err := whisperFiles()
 	if err != nil {

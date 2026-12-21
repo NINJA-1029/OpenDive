@@ -21,3 +21,5 @@ func newPlayback(parent context.Context) (func(context.Context, string) error, <
 	return speak, parent.Done()
 }
 func islandSpeech(ctx context.Context, event func(string, string)) error { return unavailable }
+
+func consoleWhisper(ctx context.Context, event func(string, string)) error { return unavailable }

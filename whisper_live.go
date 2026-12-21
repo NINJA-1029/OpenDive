@@ -29,6 +29,7 @@ type speechGate struct {
 	noise          float64
 	voiced, quiet  int
 	discard        bool
+	longPause      bool
 }
 
 func rms16(buf []byte) float64 {
@@ -40,6 +41,13 @@ func rms16(buf []byte) float64 {
 	return math.Sqrt(square / float64(max(1, len(buf)/2)))
 }
 
+func (g *speechGate) endBlocks() int {
+	if g.longPause {
+		return 20
+	}
+	return 13
+}
+
 func (g *speechGate) push(block []byte, level float64) (string, []byte) {
 	loud := level > max(150., g.noise*2.8)
 	if g.discard {
@@ -49,7 +57,7 @@ func (g *speechGate) push(block []byte, level float64) (string, []byte) {
 			g.quiet++
 		}
 		if g.quiet >= 12 {
-			*g = speechGate{noise: g.noise}
+			*g = speechGate{noise: g.noise, longPause: g.longPause}
 		}
 		return "", nil
 	}
@@ -79,14 +87,14 @@ func (g *speechGate) push(block []byte, level float64) (string, []byte) {
 	}
 	if len(g.utterance) >= 32000*12 {
 		// Never run a truncated command or treat its tail as a new command.
-		*g = speechGate{discard: true, noise: g.noise}
+		*g = speechGate{discard: true, noise: g.noise, longPause: g.longPause}
 		return "uncertain", nil
 	}
-	if g.quiet < 13 {
+	if g.quiet < g.endBlocks() {
 		return "", nil
 	}
 	audio, count := g.utterance, g.voiced
-	*g = speechGate{noise: g.noise}
+	*g = speechGate{noise: g.noise, longPause: g.longPause}
 	if count < 4 {
 		return "empty", nil
 	}
@@ -183,7 +191,7 @@ func liveWhisper(parent context.Context, capture audioSource, decode func(contex
 			<-pending
 		}
 	}()
-	var gate speechGate
+	gate := speechGate{longPause: parent.Value(longPauseKey{}) == true}
 	blocks := 0
 	signal := false
 	return capture(ctx, func(block []byte) error {

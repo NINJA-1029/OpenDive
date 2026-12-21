@@ -4,6 +4,14 @@
 
 OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
+## Voice commands with Lilly
+
+Say **“Lilly, open Calculator”** in one phrase. “OpenDive” still works. English speech recognition may spell Lilly as Lily. Both spellings work at the start of a phrase. The name alone does not arm a later instruction. Enable **Require “Lilly” or “OpenDive”** in the console to require a cue for automatic commands. Stop stays available. Low-confidence results in this mode show a caption without speaking a retry prompt.
+
+Voice and Session builds run whisper.cpp locally for the island, console **Start listening**, Live wake-word input and **Ctrl+Alt+V**. The last two fill a transcript for review. The console uses the selected microphone. The island follows its headset preference. The bundled model recognizes English. Standard builds use Windows speech. Single-utterance **Ctrl+Alt+Space** dictation still uses Windows speech.
+
+Try **“Lilly, what time is it?”** locally or **“Lilly, explain gravity”** with spoken model questions enabled. The same microphone, app-control, privacy and provider permissions apply to both names. Wait for Listening before speaking again. Press Esc to stop.
+
 ## OpenDive Session for Windows x64
 
 Quit your previous OpenDive from the system tray, extract the whole ZIP and run **OpenDiveSession.exe**. Choose **Allow until quit** once on a normal launch. Mic, app control, local Qwen, window capture and sharing selected frames with Qwen are all selected. Choose **Customize** for individual switches or **Not now** to skip. Low power starts off. The Windows reduced motion preference is respected.
@@ -26,8 +34,8 @@ Build with the same cache as Voice and `python tools/package.py --auto`. The aut
 
 Quit the previous OpenDive from its tray icon. Extract the entire Voice ZIP into a new folder, keeping the whisper directory next to OpenDiveVoice.exe. Start OpenDiveVoice.exe. The island settings should show **Whisper · English**. If the CLI fails to load, install the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-1. In island settings choose Allow until quit. The microphone is selected automatically. Click the mic, speak a short English phrase, then pause for about 0.65 seconds. Wait for transcription before speaking again. Each phrase runs through the bundled CPU model locally. Speech over 12 seconds is discarded. Stop using the square button or Escape.
-2. App control allows immediate execution of recognized desktop commands like “Open calculator”. Use it only when you want that behavior. The dashboard uses its existing recognition settings.
+1. In island settings choose Allow until quit. The microphone is selected automatically. Click the mic, speak a short English phrase, then pause for one second. Wait for transcription before speaking again. Each phrase runs through the bundled CPU model locally. Speech over 12 seconds is discarded. Stop using the square button or Escape.
+2. App control allows immediate execution of recognized desktop commands like “Open calculator”. Use it only when you want that behavior. The dashboard uses the selected input and waits 0.65 seconds for silence, or one second with longer pauses enabled.
 3. For optional local answers install [Ollama for Windows](https://ollama.com/download/windows), run `ollama pull qwen3-vl:2b-instruct` in PowerShell and leave Ollama running. Use Check model and allow Local Qwen. Use Ask Qwen for text or say “OpenDive, explain gravity” with the mic active. The island sends questions to 127.0.0.1 port 11434. Microphone audio stays out of model requests.
 4. For images also grant Window capture and Share frames. Select the target window and use Qwen vision. Review the frame before sharing. Island session grants have no countdown. Keep all permissions you need checked.
 
@@ -62,7 +70,7 @@ Custom controls, brief dialogs, browser forms, small text, unsupported languages
 
 ## Continuous assistant
 
-In the optional console, grant microphone access, then choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
+In the optional console, grant microphone access, then choose **Start listening**. The console minimizes to a floating bar unless you disable automatic minimization. Wait for **Listening**. Say “OpenDive” before typing or asking a model a question. In Settings you can require this phrase for automatic commands and allow a longer pause between words. Stop remains available. Without a mandatory cue, uncertain speech gives a local retry cue at most once every five seconds while idle. Captions mode shows it silently.
 
 - Focus a supported app and press **Ctrl+Alt+T** or click the command field. Enter submits once and returns focus. Switching apps discards the edit. Tab moves between the field and microphone. Editing interrupts the previous turn. Try `type hello` in Notepad. Local commands run immediately.
 - While listening with a model enabled, **typed questions also go to the provider shown in the bar**. With the mic off, typed tasks use local commands only. The mic button stops listening or starts offline. Say “stop listening” or use **Esc** to stop. **Ctrl+Alt+O** opens the console.
@@ -103,7 +111,7 @@ Open **Settings → Voice & floating island → Refresh devices**. Choose a micr
 ### Spoken questions and privacy
 
 - For conversation, open **Settings** and configure a provider, including a local OpenAI-compatible model if preferred. For any provider, enable **Use this provider for spoken questions**. **Test connection** sends only a synthetic question to the chosen provider. Fees may apply. API keys, instructions and model consent stay in memory. Changing the provider, key, model ID or local endpoint clears voice consent. Only action speed and automatic minimization are saved as general preferences. **Reset preferences** clears them and disconnects the model. Tray and sign-in preferences are separate. A local server may forward requests. Choose a model that can return JSON.
-- Speech recognition and synthesis use Windows desktop speech. The assistant sends no microphone audio to a model. With a model enabled for voice, questions beginning with “OpenDive” and recent addressed context can go to that provider as text. Check the destination on the island before speaking. Say “forget that” to clear recent context. The cue does not identify the speaker. Nearby speech may be picked up in the same utterance. Fees may apply.
+- Windows handles speech playback. Recognition runs on this PC using Windows speech or bundled Whisper. The assistant sends no microphone audio to the question provider. With a model enabled for voice, questions beginning with “OpenDive” and recent addressed context can go to that provider as text. Check the destination on the island before speaking. Say “forget that” to clear recent context. The cue does not identify the speaker. Nearby speech may be picked up in the same utterance. Fees may apply.
 - A local filter checks new speech and recent context for common credential, financial and personal data patterns. Blocked turns clear conversation context. OpenDive never switches providers to retry a voice question. The filter can miss sensitive details, especially across languages and speech fragments. It can also block harmless requests, including a year spoken alone. Avoid confidential conversations while listening. End the session before handling private information.
 - Windows needs a microphone, a desktop speech language pack and Windows PowerShell with System.Speech. Check desktop microphone permissions if recognition fails. A managed computer may block PowerShell or compilation of the speech callbacks.
 
@@ -153,7 +161,7 @@ Click the microphone icon or press **Ctrl+Alt+Space** for one utterance. Wait fo
 
 | Mode | What goes where | Temporary files and retention | Stop or clear |
 | --- | --- | --- | --- |
-| Offline voice, dictation and playback | Windows desktop speech handles audio locally. Commands can send input to the active app. | Working audio, drafts and context in memory. The target app can save inserted text. | Stop listening, discard drafts and remove unwanted text in the app. |
+| Offline voice, dictation and playback | Windows speech or bundled Whisper handles audio locally. Commands can send input to the active app. | Working audio, drafts and context in memory. The target app can save inserted text. | Stop listening, discard drafts and remove unwanted text in the app. |
 | Addressed voice and typed bar questions | With permission, text and recent context go to the selected provider or local model endpoint. | No OpenDive audio file. Provider logs follow its policy. | Say “forget that”, stop listening and turn off spoken questions. |
 | Local transcription | If selected, the local transcription endpoint receives WAV audio. | In-memory request. The server may log, store or forward it. | Stop recording and clear logs at the server. |
 | Console and vision | Local commands stay on-device. Model tasks send prompts and any included capture to the configured service. | Frames and activity in memory. The service controls remote retention. | Stop, clear activity and disconnect the model. |

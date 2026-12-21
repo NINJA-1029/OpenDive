@@ -218,8 +218,11 @@ func (s *service) startVoice(r request, tray bool) error {
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
 	s.wakeMonitor()
 	recognize := conversationSpeech
-	if tray && bundledWhisper == "yes" {
-		recognize = islandSpeech
+	if bundledWhisper == "yes" {
+		recognize = consoleWhisper
+		if tray {
+			recognize = islandSpeech
+		}
 	}
 	go c.run(v, recognize, playbackDone)
 	return nil
@@ -453,7 +456,7 @@ func (v *conversation) respondTurn(ctx context.Context, q, prior string, focus v
 				return ""
 			}
 			if _, addressed := wakeCommand(q); a.Kind == "type" && !addressed {
-				return "Say OpenDive before typing."
+				return "Say Lilly or OpenDive before typing."
 			}
 			// Even media and launch steps in a sequence are bound to the
 			// original desktop. Single global commands remain independent.
@@ -538,7 +541,7 @@ func replySegment(text string, short bool) (string, string) {
 
 // Desktop recognition can split the same spoken name in two ways.
 // Normalize only the echo comparison, never the user's command.
-var echoNames = strings.NewReplacer("opendive", "open dive", "notepad", "note pad")
+var echoNames = strings.NewReplacer("opendive", "open dive", "notepad", "note pad", "lilly", "lily")
 
 func echoWords(text string) string {
 	words := normalizedSpeech(text)
@@ -829,7 +832,9 @@ func (v *conversation) loop() string {
 				if e.kind == "uncertain" {
 					cue = "Not sure. Please repeat."
 				}
-				if mode == "captions" {
+				// Uncertain audio has no verified wake phrase. Don't speak over
+				// the user or feed a retry prompt back into an open microphone.
+				if v.requireWake || mode == "captions" {
 					set("Listening", cue)
 					continue
 				}
@@ -922,7 +927,7 @@ func (v *conversation) loop() string {
 							if phase == "Hearing" {
 								disarm()
 								pending = ""
-								set("Listening", "Say OpenDive first.")
+								set("Listening", "Say Lilly or OpenDive first.")
 							}
 						}
 						continue
