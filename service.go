@@ -124,6 +124,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	access            *accessControl
 	pinned            atomic.Bool
 	barWake, barPause bool // protected by startMu
 	barMode           string
@@ -170,6 +171,12 @@ func (s *service) stop(key bool) <-chan struct{} {
 // Reject starts already queued while this stop was in progress.
 func (s *service) stopLocked(key bool) <-chan struct{} {
 	defer s.stopEpoch.Add(1)
+	if s.access != nil {
+		s.access.workspace.clear()
+	}
+	if s.access != nil && (s.locked.Load() || s.detached.Load() || s.expired(time.Now()) && !s.resident.Load()) {
+		s.access.current.Store(nil)
+	}
 	if s.barCancel != nil {
 		s.barCancel()
 		s.barCancel = nil
@@ -216,6 +223,10 @@ func (s *service) status() any {
 	a.mu.Unlock()
 	v["version"] = installedVersion()
 	v["usage"] = usage.view()
+	if s.access != nil {
+		v["access"] = s.access.read().permissions
+		v["paused"] = s.access.paused.Load()
+	}
 	v["alwaysOnTop"] = s.pinned.Load()
 	v["trayAvailable"] = s.trayAvailable.Load()
 	v["closeToTray"] = s.closeToTray.Load()
@@ -252,7 +263,7 @@ func (s *service) status() any {
 func (s *service) dispatch(ctx context.Context, op string, r request) (any, error) {
 	// Take a consistent snapshot across starts, shutdown and controller renewals.
 	switch op {
-	case "status", "detach", "quit", "tray", "barOptions", "preferences", "savePreferences", "resetPreferences":
+	case "access", "status", "detach", "quit", "tray", "barOptions", "preferences", "savePreferences", "resetPreferences":
 		s.startMu.Lock()
 		defer s.startMu.Unlock()
 	case "speech-settings", "assistant", "voice", "speak", "stream", "handsfree", "watch", "connect", "grant":
@@ -276,6 +287,9 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 			return nil, errors.New("unlock the session first")
 		}
 	}
+	if err := s.authorize(op, r); err != nil {
+		return nil, err
+	}
 	if s.assistant.status().Active {
 		switch op {
 		case "speech-settings", "voice", "speak", "stream", "handsfree", "start", "watch", "connect", "grant":
@@ -283,6 +297,13 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		}
 	}
 	switch op {
+	case "snapshot":
+		text, err := s.snapshot(ctx)
+		return map[string]string{"text": text}, err
+	case "scope":
+		return s.scope(), nil
+	case "access":
+		return struct{}{}, s.grantAccess(r)
 	case "checkRelease":
 		return checkRelease(ctx, r.Enabled)
 	case "stageRelease":
@@ -332,6 +353,10 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 			return nil, errors.New("reopen the console to change preferences")
 		}
 		if op == "resetPreferences" {
+			if s.access != nil {
+				s.access.current.Store(nil)
+				s.stopLocked(false)
+			}
 			s.pinned.Store(false)
 			s.barWake, s.barPause, s.barMode = false, false, ""
 			if s.probeCancel != nil {
@@ -513,8 +538,16 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		op := strings.TrimPrefix(r.URL.Path, "/api/")
+		var generation *grantSet
+		if s.access != nil {
+			generation = s.access.current.Load()
+		}
 		started := time.Now()
 		out, err := s.dispatch(r.Context(), op, input)
+		if s.access != nil && (op == "frame" || op == "start" || op == "advance" || op == "switch" || op == "steer" || op == "snapshot" || op == "windows") && (generation != s.access.current.Load() || generation != nil && !time.Now().Before(generation.until) || !s.safeScreen()) {
+			out = nil
+			err = needAccess
+		}
 		s.recordHealth(op, err, time.Since(started))
 		if err != nil {
 			w.WriteHeader(400)
@@ -560,6 +593,15 @@ func (s *service) monitor() {
 		case <-s.ctx.Done():
 			return
 		case now := <-tick.C:
+			if s.access != nil {
+				if g := s.access.current.Load(); g != nil && !now.Before(g.until) {
+					s.startMu.Lock()
+					if s.access.current.CompareAndSwap(g, nil) {
+						s.stopLocked(true)
+					}
+					s.startMu.Unlock()
+				}
+			}
 			down := escapeDown()
 			if down && !was {
 				s.stop(true)
@@ -617,6 +659,10 @@ func main() {
 	s.launchUI = openUI
 	s.saveTray = persistTray
 	s.raw = effects{listWindows, capture, planVision, perform}
+	if runtime.GOOS == "windows" {
+		s.access = &accessControl{check: inspectPrivacy}
+		s.raw = s.guardEffects(s.raw)
+	}
 	s.app.fx = s.raw
 	s.app.fx.capture = func(ctx context.Context, id string) ([]byte, error) { return s.stream.Snapshot(ctx, s.raw, id) }
 	s.last.Store(time.Now().Unix())
@@ -634,6 +680,9 @@ func main() {
 	}
 	go s.island.run(ctx, s)
 	go s.monitor()
+	if s.access != nil {
+		go s.watchPrivacy()
+	}
 	go watchPushToTalk(ctx, s)
 	go watchTalk(ctx, func() {
 		epoch := s.stopEpoch.Load()
@@ -642,7 +691,7 @@ func main() {
 		if epoch != s.stopEpoch.Load() || ctx.Err() != nil || s.hands.running() || s.assistant.status().Active {
 			return
 		}
-		if !s.locked.Load() && !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
+		if s.access.read().Mic && !s.locked.Load() && !s.detached.Load() && time.Now().Unix()-s.last.Load() < 8 {
 			s.audio.start(ctx, true, "")
 		}
 	})

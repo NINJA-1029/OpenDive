@@ -22,6 +22,7 @@
       <button id="settings" title="Model and voice settings" aria-label="Model and voice settings">
         <span data-icon="tune"></span>
       </button>
+      <button id="quickAccess" hidden>Access</button>
     </div>
   </header>
   <main>
@@ -190,6 +191,37 @@
     </div>
   </footer>
   <input type="file" id="wavFile" accept=".wav,audio/wav" hidden>
+  <dialog id="accessPanel" aria-labelledby="accessTitle">
+    <form id="accessForm">
+      <h2 id="accessTitle">Windows access</h2>
+      <p>Allow only what you need for 30 minutes. Changes stop current tasks. Pinning alone grants nothing.</p>
+      <fieldset><legend>Local display snapshots</legend>
+        <label class="check"><input id="wholeDesktop" type="checkbox">Entire desktop (listed displays)</label>
+        <div id="outputs"></div>
+        <p>Local visual change comparison only. Apply access first, then take a snapshot or ask “OpenDive, what changed on my screen?”</p>
+        <button type="button" id="snapshot">Take local snapshot</button>
+      </fieldset>
+      <fieldset><legend>Local access</legend>
+        <label class="check"><input type="checkbox" name="Mic">Use microphone</label>
+        <label class="check"><input type="checkbox" name="Input">Run commands across supported apps</label>
+        <label class="check"><input type="checkbox" name="Window">List windows and view selected windows</label>
+      </fieldset>
+      <label>Extra opaque mask in percent (left, top, right, bottom)<input id="extraMask" placeholder="10, 20, 55, 80"></label>
+      <p>Top, bottom and right edges are hidden. Window images also hide locally detected words. Inspect the preview before sharing. Detection can miss text.</p>
+      <label>Private apps (comma-separated .exe names)<input id="privateApps" maxlength="512" placeholder="example.exe, mail.exe"></label>
+      <p>Visible private apps or detected password fields pause access. Close them and approve again to resume.</p>
+      <fieldset><legend>Optional sharing</legend>
+        <p id="accessDest"></p>
+        <label class="check"><input type="checkbox" name="Text">Send text to this model</label>
+        <label class="check"><input type="checkbox" name="Pixels">Also send sanitized window images</label>
+        <label class="check"><input type="checkbox" name="MCP">Allow separate MCP client grants</label>
+      </fieldset>
+      <p id="accessResult" role="status"></p>
+      <button type="button" id="accessCancel">Cancel</button>
+      <button type="button" id="accessClear">Revoke all</button>
+      <button type="submit" class="primary">Allow selected</button>
+    </form>
+  </dialog>
   <dialog id="preferences" aria-labelledby="prefsTitle">
     <form id="prefs" autocomplete="off">
       <div class="row top">
@@ -243,6 +275,7 @@
         <p id="usageSummary"></p><ul id="providerCounts"></ul>
         <p role="status" id="limitResult"></p>
       </details>
+      <button id="manageAccess" type="button" hidden>Manage Windows access</button>
       <details id="voiceSettings">
         <summary>Voice &amp; floating island</summary>
         <p>Choose devices for this run. Recognition affects dictation. Voice commands are in English.</p>

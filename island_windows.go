@@ -14,6 +14,7 @@ import (
 // The browser owns the full interface. This native, non-activating window
 // stays responsive even when Chromium suspends timers on a minimized page.
 type islandHost struct {
+	bar   atomic.Uintptr
 	host  atomic.Uintptr
 	ready atomic.Bool
 }
@@ -131,7 +132,7 @@ func (s *service) barEvent(e voiceEvent, epoch uint64, reply chan<- string) {
 	// Typing while muted never starts capture or restores a model grant.
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	s.barCancel = cancel
-	v = &conversation{focus: s.island.voiceFocus, act: voiceAction}
+	v = &conversation{screen: s.localScreen, focus: s.island.voiceFocus, act: s.permittedInput}
 	go func() {
 		defer cancel()
 		answer := v.respond(ctx, q, "", e.focus)
@@ -159,6 +160,8 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 		return
 	}
 	defer winUI.NewProc("DestroyWindow").Call(h)
+	i.bar.Store(h)
+	defer i.bar.Store(0)
 	label := create(h, "STATIC", "Command", 0x50000080, 0)
 	edit := create(h, "EDIT", "", 0x50810080, 0)
 	mic := create(h, "BUTTON", "Muted", 0x50012000, 0)
@@ -497,6 +500,19 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 				lastMic = name
 			}
 			detail := islandDestination(state.Vendor)
+			g := s.access.read()
+			if g.Input {
+				detail += " · Input"
+			}
+			if g.MCP {
+				detail += " · MCP"
+			}
+			if g.Window || len(g.Displays) > 0 {
+				detail += " · View"
+			}
+			if s.access != nil && s.access.paused.Load() {
+				detail = "Access paused"
+			}
 			if pinned {
 				detail += " · Pinned"
 			}
