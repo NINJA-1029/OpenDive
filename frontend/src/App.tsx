@@ -84,10 +84,14 @@ function App() {
   const [queued, setQueued] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [access, setAccess] = useState({
     mic: false,
     input: false,
     window: false,
+    qwen: false,
+    pixels: false,
   });
   const cancel = useRef(0);
   const queue = useRef("");
@@ -123,6 +127,7 @@ function App() {
     setReview(undefined);
     setPause(false);
     setBusy(false);
+    setAsking(false);
     action.current = false;
     setEdit("");
     setVision(false);
@@ -219,7 +224,13 @@ function App() {
       send("blur");
     if (view === "collapsed") setNotice("");
     if (view === "settings")
-      setAccess({ mic: !!s?.allowMic, input: !!s?.input, window: !!s?.window });
+      setAccess({
+        mic: !!s?.allowMic,
+        input: !!s?.input,
+        window: !!s?.window,
+        qwen: !!s?.qwen,
+        pixels: !!s?.qwen && !!s?.vision,
+      });
     if (view === "timeline") void call("history").then(setJobs).catch(fail);
     if (view === "command" && s?.window)
       void call("windows")
@@ -231,7 +242,7 @@ function App() {
     }
   }, [view]);
   async function run(
-    op: "start" | "advance" | "steer" | "switch",
+    op: "start" | "advance" | "steer" | "switch" | "ask",
     text = goal,
   ) {
     if (action.current || pause || stopPending) return;
@@ -245,6 +256,7 @@ function App() {
       go("settings");
       return;
     }
+    setAsking(op === "ask");
     action.current = true;
     setBusy(true);
     const nonce = cancel.current;
@@ -270,13 +282,20 @@ function App() {
       queue.current = "";
       setQueued(false);
       setReview(result);
-      go(result.phase === "done" ? "success" : "approval");
+      go(
+        op === "ask"
+          ? "timeline"
+          : result.phase === "done"
+            ? "success"
+            : "approval",
+      );
     } catch (e) {
       if (nonce === cancel.current) fail(e);
     } finally {
       if (nonce === cancel.current) {
         action.current = false;
         setBusy(false);
+        setAsking(false);
       }
     }
   }
@@ -410,6 +429,16 @@ function App() {
               }}
             />
             <div className="row">
+              {s?.qwen && (
+                <button
+                  className="primary"
+                  disabled={active || !goal.trim()}
+                  title="Send just this text to local Ollama"
+                  onClick={() => run("ask")}
+                >
+                  Ask Qwen
+                </button>
+              )}
               {["Open calculator", "Open Notepad", "Help"].map((x) => (
                 <button key={x} className="tile" onClick={() => setGoal(x)}>
                   {x}
@@ -444,7 +473,7 @@ function App() {
                     checked={vision}
                     onChange={(e) => setVision(e.target.checked)}
                   />{" "}
-                  {s.provider}
+                  {s.qwen ? "Qwen vision" : s.provider}
                 </label>
               )}
               <small className="ml-auto">
@@ -479,16 +508,61 @@ function App() {
                     type="checkbox"
                     checked={access[k]}
                     onChange={(e) =>
-                      setAccess({ ...access, [k]: e.target.checked })
+                      setAccess({
+                        ...access,
+                        [k]: e.target.checked,
+                        pixels:
+                          access.pixels && (k !== "window" || e.target.checked),
+                      })
                     }
                   />{" "}
                   {["Mic", "App control", "Window capture"][j]}
                 </label>
               ))}
             </div>
+            <div className="row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={access.qwen}
+                  onChange={(e) =>
+                    setAccess({
+                      ...access,
+                      qwen: e.target.checked,
+                      pixels: access.pixels && e.target.checked,
+                    })
+                  }
+                />{" "}
+                Qwen via Ollama
+              </label>
+              <label title="Requires Window capture and Qwen">
+                <input
+                  type="checkbox"
+                  disabled={!access.qwen || !access.window}
+                  checked={access.pixels}
+                  onChange={(e) =>
+                    setAccess({ ...access, pixels: e.target.checked })
+                  }
+                />{" "}
+                Share frames
+              </label>
+              <button
+                className="tile ml-auto"
+                disabled={checking}
+                onClick={() => {
+                  setChecking(true);
+                  void call("checkQwen")
+                    .then(() => setNotice("Qwen3-VL 2B installed in Ollama."))
+                    .catch((e) => setNotice(e.message))
+                    .finally(() => setChecking(false));
+                }}
+              >
+                {checking ? "Checking…" : "Check model"}
+              </button>
+            </div>
             <small>
-              Replaces current grants for 30 min. Voice can run local commands
-              immediately with app control.
+              Replaces grants for 30 min. App control runs voice commands
+              immediately. Qwen gets addressed questions and approved frames.
             </small>
             <div className="row">
               <label>
@@ -499,6 +573,9 @@ function App() {
                 />{" "}
                 Low power
               </label>
+              <small>
+                {s?.whisper ? "Whisper · English" : "Windows speech"}
+              </small>
               <button disabled={s?.mic} onClick={() => send("device")}>
                 Choose mic
               </button>
@@ -528,7 +605,9 @@ function App() {
         return (
           <>
             {orb}
-            {s?.voice?.reply ? (
+            {s?.voice?.phase === "Starting" ? (
+              <small className="flex-1">Starting mic…</small>
+            ) : s?.voice?.reply ? (
               <button
                 className="truncate flex-1"
                 onClick={() => go("timeline")}
@@ -539,7 +618,7 @@ function App() {
               <AudioWaveform peak={s?.peak || 0} />
             )}
             {s?.voice?.vendor && s.voice.vendor !== "offline" && (
-              <small>{s.voice.vendor}</small>
+              <small>{s.qwen ? "Qwen" : s.voice.vendor}</small>
             )}
             {stopBtn}
           </>
@@ -558,7 +637,9 @@ function App() {
                 ? "Stopping…"
                 : busy
                   ? view === "thinking"
-                    ? "Preparing review…"
+                    ? asking
+                      ? "Asking Qwen…"
+                      : "Preparing review…"
                     : "Running approved step…"
                   : "Starting microphone…"}
             </button>
@@ -777,18 +858,21 @@ function App() {
             <button className="flex-1 min-w-0" onClick={() => go("timeline")}>
               <span className="truncate">{review?.label}</span>
             </button>
-            {!review?.visual && /^type /i.test(goal) && selected && (
-              <button
-                title="Review Ctrl+Z in the same window"
-                onClick={() => {
-                  setGoal("press ctrl+z");
-                  setVision(false);
-                  go("command");
-                }}
-              >
-                Undo…
-              </button>
-            )}
+            {review?.detail !== "Qwen3-VL · local answer" &&
+              !review?.visual &&
+              /^type /i.test(goal) &&
+              selected && (
+                <button
+                  title="Review Ctrl+Z in the same window"
+                  onClick={() => {
+                    setGoal("press ctrl+z");
+                    setVision(false);
+                    go("command");
+                  }}
+                >
+                  Undo…
+                </button>
+              )}
             <button title="View result" onClick={() => go("timeline")}>
               <History size={16} />
             </button>

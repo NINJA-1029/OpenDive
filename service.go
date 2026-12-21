@@ -124,6 +124,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	islandWorkers     audioWorkers
 	revealBar         atomic.Bool
 	islandLive        atomic.Bool
 	watchWorkers      audioWorkers

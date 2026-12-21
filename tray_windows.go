@@ -14,9 +14,15 @@ import (
 const (
 	trayCallback = 0x8001
 	trayOpen     = 0x8002
-	trayTitle    = "OpenDive.Island.Tray.stitch2"
 	runKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
 )
+
+var trayTitle, trayLabel = func() (string, string) {
+	if bundledWhisper == "yes" {
+		return "OpenDive.Island.Tray.voice1", "OpenDive Voice"
+	}
+	return "OpenDive.Island.Tray.stitch2", "OpenDive Stitch 2"
+}()
 
 func trayString(text string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(text)
@@ -207,9 +213,9 @@ func runTray(s *service, ready chan<- bool) {
 	data.size = uint32(unsafe.Sizeof(data))
 	var last string
 	update := func(refresh bool) bool {
-		tip := "OpenDive Stitch 2 · " + s.trayStatus()
+		tip := trayLabel + " · " + s.trayStatus()
 		if s.island.ready.Load() && !s.islandLive.Load() {
-			tip = "OpenDive Stitch 2 · Basic mode (WebView2 unavailable) · " + s.trayStatus()
+			tip = trayLabel + " · Basic mode (WebView2 unavailable) · " + s.trayStatus()
 		}
 		if !refresh && tip == last {
 			return true

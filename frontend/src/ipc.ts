@@ -36,6 +36,8 @@ export type Status = {
   window: boolean;
   input: boolean;
   allowMic: boolean;
+  qwen: boolean;
+  whisper: boolean;
   busy: boolean;
   draining: boolean;
   running: boolean;
@@ -54,6 +56,8 @@ export type Status = {
   };
 };
 type Result = {
+  checkQwen: null;
+  ask: Review;
   start: Review;
   advance: Review;
   steer: Review;

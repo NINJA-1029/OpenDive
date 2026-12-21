@@ -13,8 +13,9 @@ import zlib
 ROOT = Path(__file__).resolve().parent.parent
 ISLAND = __name__ == "__main__" and sys.argv[1:] == ["--island"]
 STITCH = __name__ == "__main__" and sys.argv[1:] == ["--stitch"]
-NAME = "OpenDiveStitch" if STITCH else "OpenDiveIsland" if ISLAND else "OpenDive"
-DIST = ROOT / "dist" / ("stitch" if STITCH else "island" if ISLAND else "")
+VOICE = __name__ == "__main__" and sys.argv[1:] == ["--voice"]
+NAME = "OpenDiveVoice" if VOICE else "OpenDiveStitch" if STITCH else "OpenDiveIsland" if ISLAND else "OpenDive"
+DIST = ROOT / "dist" / ("voice" if VOICE else "stitch" if STITCH else "island" if ISLAND else "")
 MANIFEST = (ROOT / "tools/windows.manifest").read_text(encoding="utf-8").encode()
 VERSION = ET.fromstring(MANIFEST).find("{*}assemblyIdentity").attrib["version"]
 
@@ -75,7 +76,7 @@ def version_info():
     fixed = pack("<13I", 0xFEEF04BD, 0x10000, *pair, *pair, 63, 0, 0x40004, 1, 0, 0, 0)
     strings = {
         "CompanyName": "OpenDive",
-        "FileDescription": "OpenDive Stitch Island" if STITCH else "OpenDive Island" if ISLAND else "OpenDive desktop assistant",
+        "FileDescription": "OpenDive Voice" if VOICE else "OpenDive Stitch Island" if STITCH else "OpenDive Island" if ISLAND else "OpenDive desktop assistant",
         "FileVersion": VERSION,
         "InternalName": NAME,
         "OriginalFilename": f"{NAME}.exe",
@@ -133,6 +134,34 @@ def coff():
     return header + section + data + relocs + symbol
 
 
+def voice_files():
+    cache = ROOT / "dist" / "voice-cache"
+    runtime = cache / "whisper-bin-x64.zip"
+    model = cache / "ggml-base.en-q5_1.bin"
+    for path, digest in [
+        (runtime, "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"),
+        (model, "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f"),
+    ]:
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Missing or incorrect {path}. See README.md for pinned downloads.")
+    folder = DIST / "whisper"
+    folder.mkdir(exist_ok=True)
+    files = []
+    with zipfile.ZipFile(runtime) as archive:
+        names = ["whisper-cli.exe", "whisper.dll", "ggml.dll", "ggml-base.dll"]
+        names.extend(sorted(n.split("/")[1] for n in archive.namelist()
+                            if n.startswith("Release/ggml-cpu-") and n.endswith(".dll") and n.count("/") == 1))
+        for name in names:
+            target = folder / name
+            target.write_bytes(archive.read("Release/" + name))
+            files.append(target)
+    for source in [model, *sorted((ROOT / "tools" / "licenses").glob("whisper*.txt"))]:
+        target = folder / source.name
+        target.write_bytes(source.read_bytes())
+        files.append(target)
+    return files
+
+
 def main():
     DIST.mkdir(parents=True, exist_ok=True)
     exe = DIST / f"{NAME}.exe"
@@ -144,7 +173,7 @@ def main():
         output.write(resource_bytes)
     try:
         subprocess.run(["go", "build", "-trimpath", "-buildvcs=false",
-                        "-ldflags", "-s -w -H=windowsgui", "-o", exe, "."],
+                        "-ldflags", "-s -w -H=windowsgui" + (" -X main.bundledWhisper=yes" if VOICE else ""), "-o", exe, "."],
                        cwd=ROOT, env=env, check=True)
     finally:
         obj.unlink()
@@ -155,13 +184,15 @@ def main():
         path = DIST / name
         path.write_bytes(license_data if name == "Go-LICENSE.txt" else source.read_bytes().replace(b"\r\n", b"\n"))
         files.append(path)
-    hashes = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
+    if VOICE:
+        files.extend(voice_files())
+    hashes = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(DIST).as_posix()}\n" for p in files)
     checksums = DIST / "SHA256SUMS.txt"
     checksums.write_bytes(hashes.encode())
     archive = DIST / f"{NAME}-Windows-x64.zip"
     with zipfile.ZipFile(archive, "w") as bundle:
         for path in [*files, checksums]:
-            entry = zipfile.ZipInfo(path.name, (2026, 1, 1, 0, 0, 0))
+            entry = zipfile.ZipInfo(path.relative_to(DIST).as_posix(), (2026, 1, 1, 0, 0, 0))
             entry.create_system = 0
             entry.external_attr = 0x20
             bundle.writestr(entry, path.read_bytes(), zipfile.ZIP_DEFLATED, compresslevel=9)

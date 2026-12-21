@@ -216,7 +216,11 @@ func (s *service) startVoice(r request, tray bool) error {
 	c.current = v
 	c.peak = 0
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
-	go c.run(v, conversationSpeech, playbackDone)
+	recognize := conversationSpeech
+	if tray && bundledWhisper == "yes" {
+		recognize = islandSpeech
+	}
+	go c.run(v, recognize, playbackDone)
 	return nil
 }
 
@@ -789,6 +793,11 @@ func (v *conversation) loop() string {
 			switch e.kind {
 			case "ready":
 				set("Listening", "")
+			case "decoding":
+				if phase == "Hearing" {
+					set("Hearing", "Transcribing…")
+					arm(22 * time.Second)
+				}
 			case "silent":
 				if phase == "Listening" && !editing && draft == nil && !captionVisible {
 					set("Listening", "No sound · check default mic")

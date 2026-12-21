@@ -8,11 +8,11 @@ import (
 )
 
 type islandMessage struct {
-	Key, Op, Goal, Ticket, ID, Title, View string
-	Epoch                                  uint64
-	Seq                                    int
-	Width, Height, Radius                  int
-	Mic, Input, Window, Vision, Reduced    bool
+	Key, Op, Goal, Ticket, ID, Title, View            string
+	Epoch                                             uint64
+	Seq                                               int
+	Width, Height, Radius                             int
+	Qwen, Pixels, Mic, Input, Window, Vision, Reduced bool
 }
 
 func decodeIsland(raw, key string) (islandMessage, bool) {
@@ -42,8 +42,9 @@ func (s *service) islandSnapshot() map[string]any {
 		"mic": mic || v.Active || s.hands.running(), "stream": s.stream.Status(),
 		"watch": watch.Active, "watchResult": watch.Result, "watchError": watch.Error,
 		"busy": busy, "running": running,
-		"draining": busy || s.audio.workers.pending() != nil || s.watchWorkers.pending() != nil || v.Phase == "Stopping" || len(s.stream.gate()) != 0,
+		"draining": busy || s.audio.workers.pending() != nil || s.watchWorkers.pending() != nil || s.islandWorkers.pending() != nil || v.Phase == "Stopping" || len(s.stream.gate()) != 0,
 		"window":   g.Window, "input": g.Input, "allowMic": g.Mic,
+		"qwen": g.Text && g.destination == localQwen(), "whisper": bundledWhisper == "yes",
 		"provider": g.destination.Vendor, "vision": g.Text && g.Pixels && g.Window,
 		"paused": s.access.paused.Load(), "locked": s.locked.Load(),
 	}
@@ -51,7 +52,7 @@ func (s *service) islandSnapshot() map[string]any {
 
 func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) {
 	if m.Op == "stop" {
-		if err := waitForVoiceStop(ctx, s.stop(true), s.audio.workers.pending(), s.watchWorkers.pending()); err != nil {
+		if err := waitForVoiceStop(ctx, s.stop(true), s.audio.workers.pending(), s.watchWorkers.pending(), s.islandWorkers.pending()); err != nil {
 			return nil, err
 		}
 		// Cancellation invalidates a ticket immediately. Wait for the actual
@@ -74,6 +75,10 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 		return nil, errors.New("session changed")
 	}
 	switch m.Op {
+	case "checkQwen":
+		return nil, checkOllama(ctx, localSpeechClient)
+	case "ask":
+		return s.askQwen(ctx, m)
 	case "history":
 		return s.activity.list(""), nil
 	case "windows":
@@ -103,8 +108,15 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 	}
 	switch m.Op {
 	case "access":
-		// Only explicit local scopes. Never inherit a model or widen a cloud grant.
-		p := permissions{Mic: m.Mic, Window: m.Window, Input: m.Input}
+		// Only the fixed loopback model can be enabled from the island.
+		if m.Pixels && (!m.Window || !m.Qwen) {
+			return nil, needAccess
+		}
+		var dest Provider
+		if m.Qwen {
+			dest = localQwen()
+		}
+		p := permissions{Mic: m.Mic, Window: m.Window, Input: m.Input, Text: m.Qwen, Pixels: m.Pixels}
 		old := s.access.read()
 		p.Private, p.Mask = old.Private, old.Mask
 		if (p.Window || p.Input) && !s.access.safe(p) {
@@ -116,15 +128,16 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 		s.access.current.Store(nil)
 		s.stopLocked(true)
 		s.access.paused.Store(false)
-		if p.Mic || p.Window || p.Input {
-			s.access.current.Store(&grantSet{permissions: p, until: time.Now().Add(30 * time.Minute)})
+		if p.Mic || p.Window || p.Input || p.Text {
+			s.access.current.Store(&grantSet{permissions: p, destination: dest, until: time.Now().Add(30 * time.Minute)})
 		}
 		return nil, nil
 	case "mic":
 		if s.access.paused.Load() {
 			return nil, needAccess
 		}
-		return nil, s.startVoice(request{LongPause: true, Mode: s.barMode, RequireWake: s.barWake}, true)
+		p := localQwen()
+		return nil, s.startVoice(request{LongPause: true, Mode: s.barMode, RequireWake: s.barWake, Cloud: s.access.sends(p, false), Provider: p}, true)
 	case "observe":
 		if err := s.authorize("stream", request{}); err != nil {
 			return nil, err

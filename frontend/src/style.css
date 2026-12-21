@@ -460,6 +460,21 @@ p {
 }
 @media (prefers-reduced-motion: no-preference) {
   .light .shortcut {
-    transition: opacity 100ms ease, transform 140ms ease !important;
+    transition:
+      opacity 100ms ease,
+      transform 140ms ease !important;
   }
+}
+.state-settings section.panel {
+  gap: 5px;
+  padding: 12px 16px;
+}
+.state-settings .row {
+  justify-content: space-between;
+}
+.state-settings button {
+  font-size: 13px;
+}
+.state-settings small {
+  line-height: 1.25;
 }

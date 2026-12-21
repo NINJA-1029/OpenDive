@@ -4,6 +4,17 @@
 
 OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
+## OpenDive Voice for Windows x64
+
+Quit the previous OpenDive from its tray icon. Extract the entire Voice ZIP into a new folder, keeping the whisper directory next to OpenDiveVoice.exe. Start OpenDiveVoice.exe. The island settings should show **Whisper · English**. If the CLI fails to load, install the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+
+1. In island settings select Mic and Apply access. Choose mic if needed. Click the mic, speak a short English phrase, then pause for about 0.65 seconds. Wait for transcription before speaking again. Each phrase runs through the bundled CPU model locally. Speech over 12 seconds is discarded. Stop using the square button or Escape.
+2. App control allows immediate execution of recognized desktop commands like “Open calculator”. Use it only when you want that behavior. The dashboard uses its existing recognition settings.
+3. For optional local answers install [Ollama for Windows](https://ollama.com/download/windows), run `ollama pull qwen3-vl:2b-instruct` in PowerShell and leave Ollama running. Select Check model, Qwen via Ollama and Apply access. Use Ask Qwen for text or say “OpenDive, explain gravity” with the mic active. The island sends questions to 127.0.0.1 port 11434. Microphone audio stays out of model requests.
+4. For images also grant Window capture and Share frames. Select the target window and use Qwen vision. Review the frame before sharing. Apply access replaces the current grants for 30 minutes. Keep all permissions you need checked.
+
+To reproduce this variant, put [whisper-bin-x64.zip](https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip) and [ggml-base.en-q5_1.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q5_1.bin) under dist/voice-cache. Run `python tools/package.py --voice` with Go on PATH. It checks both SHA-256 hashes and packages the committed frontend bundle. Ollama and Qwen weights are installed separately.
+
 ## Get started with the Stitch island
 
 1. Quit the older OpenDive from the tray. Extract the ZIP into a new folder. Start **OpenDiveStitch.exe** as a standard user. The standard release package uses **OpenDive.exe**. This Windows x64 preview is unsigned. Check its origin before running.
