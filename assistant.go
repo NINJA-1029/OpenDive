@@ -213,6 +213,7 @@ func (s *service) startVoice(r request, tray bool) error {
 	s.resumeHint.Store(false)
 	c.current = v
 	c.state = voiceStatus{Active: true, Phase: "Starting", Vendor: p.Vendor}
+	s.wakeMonitor()
 	go c.run(v, conversationSpeech, playbackDone)
 	return nil
 }

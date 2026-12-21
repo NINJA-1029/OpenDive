@@ -98,6 +98,7 @@ func (s *service) testProvider(parent context.Context, p Provider) (any, error) 
 	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	s.probeCancel = cancel
+	s.wakeMonitor()
 	s.startMu.Unlock()
 	defer func() {
 		cancel()
