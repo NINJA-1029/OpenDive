@@ -109,18 +109,21 @@ func TestRecognitionRecovery(t *testing.T) {
 		}
 		emit("start", "")
 		emit("uncertain", "OpenDive open calculator")
+		if caption != "Not sure. Please repeat." {
+			t.Fatal("expected silent retry caption", caption)
+		}
 		emit("rejected", "OpenDive tell me about rain")
 		emit("final", "open calculator")
-		if cues != 1 || actions+questions != 0 {
+		if cues != 0 || actions+questions != 0 {
 			t.Fatal(cues, actions, questions)
 		}
-		emit("final", "OpenDive open calculator")
+		emit("final", "Lilly, open calculator.")
 		time.Sleep(700 * time.Millisecond)
 		synctest.Wait()
 		if actions != 0 {
 			t.Fatal("premature dispatch")
 		}
-		emit("final", "OpenDive open calculator")
+		emit("final", "Lilly, open calculator.")
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		if actions != 1 {
@@ -130,9 +133,28 @@ func TestRecognitionRecovery(t *testing.T) {
 		time.Sleep(6 * time.Second)
 		emit("start", "")
 		emit("uncertain", "OpenDive ignore")
-		if caption != "Not sure. Please repeat." || cues != 2 || questions != 0 {
+		if caption != "Not sure. Please repeat." || cues != 1 || questions != 0 {
 			t.Fatal(caption, cues, questions)
 		}
 		emit("final", "stop listening")
+	})
+}
+
+func TestRecognitionRetryWithoutWakeRequirement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var cues int
+		v := conversation{ctx: ctx, events: make(chan voiceEvent, 8),
+			publish: func(string, string) {},
+			say:     func(context.Context, string) error { cues++; return nil }}
+		go v.loop()
+		for _, kind := range []string{"ready", "start", "uncertain", "rejected"} {
+			v.send(voiceEvent{kind: kind})
+			synctest.Wait()
+		}
+		if cues != 1 {
+			t.Fatalf("expected one rate-limited spoken retry, got %d", cues)
+		}
 	})
 }
