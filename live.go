@@ -64,7 +64,8 @@ func (s *service) startWatch(r request) error {
 	w.stopFn = cancel
 	w.generation++
 	w.info = watchInfo{Active: true, Goal: r.Goal}
-	go s.monitorFrames(ctx, w.generation, stream.ID, r, 5*time.Second, 60)
+	finish := s.watchWorkers.begin()
+	go func(gen uint64) { defer finish(); s.monitorFrames(ctx, gen, stream.ID, r, 5*time.Second, 60) }(w.generation)
 	return nil
 }
 

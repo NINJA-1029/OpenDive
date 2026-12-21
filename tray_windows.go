@@ -14,7 +14,7 @@ import (
 const (
 	trayCallback = 0x8001
 	trayOpen     = 0x8002
-	trayTitle    = "OpenDive.Island.Tray.v1"
+	trayTitle    = "OpenDive.Island.Tray.stitch1"
 	runKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
 )
 
@@ -207,7 +207,10 @@ func runTray(s *service, ready chan<- bool) {
 	data.size = uint32(unsafe.Sizeof(data))
 	var last string
 	update := func(refresh bool) bool {
-		tip := "OpenDive Island · " + s.trayStatus()
+		tip := "OpenDive Stitch · " + s.trayStatus()
+		if s.island.ready.Load() && !s.islandLive.Load() {
+			tip = "OpenDive Stitch · Basic mode (WebView2 unavailable) · " + s.trayStatus()
+		}
 		if !refresh && tip == last {
 			return true
 		}

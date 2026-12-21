@@ -125,6 +125,8 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 
 type service struct {
 	revealBar         atomic.Bool
+	islandLive        atomic.Bool
+	watchWorkers      audioWorkers
 	access            *accessControl
 	pinned            atomic.Bool
 	barWake, barPause bool // protected by startMu
@@ -405,6 +407,12 @@ func (s *service) dispatch(ctx context.Context, op string, r request) (any, erro
 		return s.status(), nil
 	case "detach":
 		s.detached.Store(true)
+		if s.islandLive.Load() && !s.closeToTray.Load() {
+			s.stopLocked(true)
+			s.resident.Store(true)
+			s.revealBar.Store(true)
+			break
+		}
 		if s.trayAvailable.Load() && s.closeToTray.Load() {
 			s.resident.Store(true)
 			s.stopEpoch.Add(1)

@@ -143,6 +143,9 @@ func barTargetAlive(f voiceFocus) bool {
 func (i *islandHost) run(ctx context.Context, s *service) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	if i.stitch(ctx, s) {
+		return
+	}
 	create := func(parent uintptr, class, name string, style, ex uintptr) uintptr {
 		h, _, _ := winUI.NewProc("CreateWindowExW").Call(ex, uintptr(unsafe.Pointer(trayString(class))), uintptr(unsafe.Pointer(trayString(name))), style, 0, 0, 1, 1, parent, 0, 0, 0)
 		return h
@@ -220,6 +223,7 @@ func (i *islandHost) run(ctx context.Context, s *service) {
 	var response chan string
 	var until, nextCheck time.Time
 	var summary, lastReply, lastMic, lastInfo string
+	summary, until = "Basic mode · check WebView2", time.Now().Add(9*time.Second)
 	epoch := s.stopEpoch.Load()
 	front := func() uintptr { f, _, _ := getFront.Call(); return f }
 	beginEdit := func() {

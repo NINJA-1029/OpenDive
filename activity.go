@@ -104,10 +104,27 @@ func (a *activity) clear() {
 	}
 }
 func (s *service) taskStep(ctx context.Context, op string, r request, owner string) (reply, taskStatus, error) {
+	return s.reviewStep(ctx, op, r, owner, nil)
+}
+
+// The embedded island has no dashboard heartbeat. Only its native bridge
+// supplies a stop generation. HTTP and MCP still require an attached console.
+func (s *service) reviewStep(ctx context.Context, op string, r request, owner string, epoch *uint64) (reply, taskStatus, error) {
 	var empty taskStatus
 	a := &s.activity
+	// Serialize admission with Stop. Release startMu before any backend work.
+	if epoch != nil {
+		s.startMu.Lock()
+	}
 	a.mu.Lock()
-	if s.locked.Load() || s.detached.Load() {
+	if epoch != nil {
+		s.startMu.Unlock()
+	}
+	if epoch != nil && (ctx.Err() != nil || *epoch != s.stopEpoch.Load() || owner != "" || s.access == nil || s.access.paused.Load()) {
+		a.mu.Unlock()
+		return reply{}, empty, errors.New("island session ended")
+	}
+	if s.locked.Load() || (s.detached.Load() && (epoch == nil || !s.resident.Load())) {
 		a.mu.Unlock()
 		return reply{}, empty, errors.New("unlock and reopen the console first")
 	}

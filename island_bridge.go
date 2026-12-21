@@ -1,0 +1,151 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+type islandMessage struct {
+	Key, Op, Goal, Ticket, ID, Title, View string
+	Epoch                                  uint64
+	Seq                                    int
+	Width, Height, Radius                  int
+	Mic, Input, Window, Vision, Reduced    bool
+}
+
+func decodeIsland(raw, key string) (islandMessage, bool) {
+	var m islandMessage
+	if len(raw) > 32000 || json.Unmarshal([]byte(raw), &m) != nil || key == "" || m.Key != key || len(m.Goal) > 6000 || m.Seq < 0 {
+		return m, false
+	}
+	return m, true
+}
+
+// This snapshot does not consume review tickets or dashboard notifications.
+func (s *service) islandSnapshot() map[string]any {
+	g := s.access.read()
+	v := s.assistant.status()
+	s.activity.mu.Lock()
+	running := s.activity.running != ""
+	s.activity.mu.Unlock()
+	s.app.mu.Lock()
+	busy := s.app.busy
+	s.app.mu.Unlock()
+	s.audio.mu.Lock()
+	mic := s.audio.listening
+	s.audio.mu.Unlock()
+	watch := s.watch.status()
+	return map[string]any{
+		"epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
+		"mic": mic || v.Active || s.hands.running(), "stream": s.stream.Status(),
+		"watch": watch.Active, "watchResult": watch.Result, "watchError": watch.Error,
+		"busy": busy, "running": running,
+		"draining": busy || s.audio.workers.pending() != nil || s.watchWorkers.pending() != nil || v.Phase == "Stopping" || len(s.stream.gate()) != 0,
+		"window":   g.Window, "input": g.Input, "allowMic": g.Mic,
+		"provider": g.destination.Vendor, "vision": g.Text && g.Pixels && g.Window,
+		"paused": s.access.paused.Load(), "locked": s.locked.Load(),
+	}
+}
+
+func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) {
+	if m.Op == "stop" {
+		if err := waitForVoiceStop(ctx, s.stop(true), s.audio.workers.pending(), s.watchWorkers.pending()); err != nil {
+			return nil, err
+		}
+		// Cancellation invalidates a ticket immediately. Wait for the actual
+		// worker and any in-flight native frame before acknowledging completion.
+		for {
+			s.app.mu.Lock()
+			busy := s.app.busy
+			s.app.mu.Unlock()
+			if !busy && len(s.stream.gate()) == 0 {
+				return nil, nil
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+	if s.locked.Load() || ctx.Err() != nil || m.Epoch != s.stopEpoch.Load() {
+		return nil, errors.New("session changed")
+	}
+	switch m.Op {
+	case "history":
+		return s.activity.list(""), nil
+	case "windows":
+		return s.raw.windows()
+	case "start", "advance", "steer", "switch":
+		r := request{Mode: "drive", Goal: m.Goal, Ticket: m.Ticket, ID: m.ID}
+		if m.Op == "start" && m.Vision {
+			g := s.access.read()
+			if !g.Window || !g.Pixels || !g.Text || !s.safeScreen() {
+				return nil, needAccess
+			}
+			r.Provider = g.destination
+		}
+		out, _, err := s.reviewStep(ctx, m.Op, r, "", &m.Epoch)
+		if err != nil {
+			return nil, err
+		}
+		if m.Epoch != s.stopEpoch.Load() || out.Image != "" && (!s.access.read().Window || !s.safeScreen()) {
+			return nil, needAccess
+		}
+		return out, nil
+	}
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if s.locked.Load() || ctx.Err() != nil || m.Epoch != s.stopEpoch.Load() || s.ctx.Err() != nil {
+		return nil, errors.New("session changed")
+	}
+	switch m.Op {
+	case "access":
+		// Only explicit local scopes. Never inherit a model or widen a cloud grant.
+		p := permissions{Mic: m.Mic, Window: m.Window, Input: m.Input}
+		old := s.access.read()
+		p.Private, p.Mask = old.Private, old.Mask
+		if (p.Window || p.Input) && !s.access.safe(p) {
+			return nil, errors.New("close protected windows first")
+		}
+		if err := s.validateScope(p); err != nil {
+			return nil, err
+		}
+		s.access.current.Store(nil)
+		s.stopLocked(true)
+		s.access.paused.Store(false)
+		if p.Mic || p.Window || p.Input {
+			s.access.current.Store(&grantSet{permissions: p, until: time.Now().Add(30 * time.Minute)})
+		}
+		return nil, nil
+	case "mic":
+		if s.access.paused.Load() {
+			return nil, needAccess
+		}
+		return nil, s.startVoice(request{LongPause: true, Mode: s.barMode, RequireWake: s.barWake}, true)
+	case "observe":
+		if err := s.authorize("stream", request{}); err != nil {
+			return nil, err
+		}
+		if s.assistant.status().Active || s.stream.Status().Active || m.ID == "" || m.Title == "" {
+			return nil, errors.New("select a window and stop other capture first")
+		}
+		return nil, s.stream.startSelected(s.ctx, s.raw, m.ID, m.Title, 2)
+	case "watch":
+		g := s.access.read()
+		r := request{ID: m.ID, Goal: m.Goal, Mode: "preview", Provider: g.destination}
+		if !s.safeScreen() || m.ID == "" || r.Provider.Vendor != m.Title {
+			return nil, needAccess
+		}
+		if err := s.authorize("watch", r); err != nil {
+			return nil, err
+		}
+		return nil, s.startWatch(r)
+	case "unwatch":
+		s.watch.stop()
+		return nil, nil
+	}
+	return nil, errors.New("unsupported island operation")
+}

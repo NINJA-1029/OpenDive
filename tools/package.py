@@ -1,8 +1,8 @@
 """Build OpenDive for Windows x64 using only Go and the Python standard library."""
 
 import hashlib
-import sys
 import os
+import sys
 from pathlib import Path
 from struct import pack, pack_into
 import subprocess
@@ -12,8 +12,9 @@ import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 ISLAND = __name__ == "__main__" and sys.argv[1:] == ["--island"]
-NAME = "OpenDiveIsland" if ISLAND else "OpenDive"
-DIST = ROOT / "dist" / ("island" if ISLAND else "")
+STITCH = __name__ == "__main__" and sys.argv[1:] == ["--stitch"]
+NAME = "OpenDiveStitch" if STITCH else "OpenDiveIsland" if ISLAND else "OpenDive"
+DIST = ROOT / "dist" / ("stitch" if STITCH else "island" if ISLAND else "")
 MANIFEST = (ROOT / "tools/windows.manifest").read_text(encoding="utf-8").encode()
 VERSION = ET.fromstring(MANIFEST).find("{*}assemblyIdentity").attrib["version"]
 
@@ -74,7 +75,7 @@ def version_info():
     fixed = pack("<13I", 0xFEEF04BD, 0x10000, *pair, *pair, 63, 0, 0x40004, 1, 0, 0, 0)
     strings = {
         "CompanyName": "OpenDive",
-        "FileDescription": "OpenDive Island" if ISLAND else "OpenDive desktop assistant",
+        "FileDescription": "OpenDive Stitch Island" if STITCH else "OpenDive Island" if ISLAND else "OpenDive desktop assistant",
         "FileVersion": VERSION,
         "InternalName": NAME,
         "OriginalFilename": f"{NAME}.exe",
@@ -148,9 +149,11 @@ def main():
     finally:
         obj.unlink()
     files = [exe]
+    notices = (ROOT / "frontend" / "NOTICE.txt").read_bytes().replace(b"\r\n", b"\n")
+    license_data = (goroot / "LICENSE").read_bytes().replace(b"\r\n", b"\n") + b"\n" + notices
     for source, name in [(goroot / "LICENSE", "Go-LICENSE.txt"), (ROOT / "README.md", "README.md")]:
         path = DIST / name
-        path.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
+        path.write_bytes(license_data if name == "Go-LICENSE.txt" else source.read_bytes().replace(b"\r\n", b"\n"))
         files.append(path)
     hashes = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
     checksums = DIST / "SHA256SUMS.txt"
@@ -164,7 +167,8 @@ def main():
             bundle.writestr(entry, path.read_bytes(), zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(archive) as bundle:
         for name, source in [("README.md", ROOT / "README.md"), ("Go-LICENSE.txt", goroot / "LICENSE")]:
-            if bundle.read(name) != source.read_bytes().replace(b"\r\n", b"\n"):
+            expected = license_data if name == "Go-LICENSE.txt" else source.read_bytes().replace(b"\r\n", b"\n")
+            if bundle.read(name) != expected:
                 raise ValueError(f"Packaged {name} differs from source")
     print(hashes, end="")
     print(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}")

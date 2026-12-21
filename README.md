@@ -4,16 +4,17 @@
 
 OpenDive 0.3.3 preview is a portable desktop assistant for Windows 10 and 11 on x64. Start a voice conversation or use the console to review a desktop task. Common voice commands work offline and run automatically. A vision model can answer questions about a window or propose the next step in a longer task.
 
-## Get started
+## Get started with the Stitch island
 
-1. Extract the ZIP to a new folder. Run **OpenDiveIsland.exe** in the Island preview (standard package **OpenDive.exe**) as a standard user on Windows x64. This preview is unsigned. Check its origin before running.
-   If a different copy is running, right-click its tray icon near the clock, choose **Quit OpenDive**, then click **Retry**. Closing the browser may leave the old app running. Check that the tray tooltip begins with **OpenDive Island**.
-2. The small floating bar appears at the top center of the active display with the microphone off. Drag the cursor icon to move it. Click the field, type `open calculator` and press Enter. Grant local command access when prompted. Supported commands run immediately in the foreground app.
-3. For voice, click the microphone and choose **Allow mic + local commands (30 min)**. Wait for the dotted waveform and say “open calculator”. You can also choose microphone only and try “what time is it”. The waveform shows recent input levels during offline listening. The white square stops listening. Adding permission to a current session keeps its original expiry. The bar does not grant screen or cloud access.
-4. Use an English Windows desktop speech pack and enable microphone access for desktop apps. If there is no signal, stop listening and right-click the inactive mic to select your input. Click again to restart. Voice typing still requires “OpenDive type” before the text.
-5. Click the active mic to stop listening. Press **Esc** to stop work. Stopping cannot undo input already sent. Choose **Quit OpenDive** in the tray to exit.
+1. Quit the older OpenDive from the tray. Extract the ZIP into a new folder. Start **OpenDiveStitch.exe** as a standard user. The standard release package uses **OpenDive.exe**. This Windows x64 preview is unsigned. Check its origin before running.
+2. Look for the glowing blue orb and **Ask OpenDive** at the top center. The Microsoft Edge WebView2 Runtime is required for this design. If the runtime is missing or the page fails to initialize, the native fallback uses the earlier black bar with a cursor. The frontend bundle includes its fonts and icons. It works offline.
+3. Click the capsule. Select the gear and enable only the local permissions you want. **Apply access** replaces existing grants for 30 minutes and stops the previous session. Choose **App control** to execute reviewed steps. Type **Open calculator**, submit, read the proposed action and approve. Choose **Window capture** and a target window for window-specific tasks. Text file drops (.txt, .md, .csv or .json up to 5,500 bytes) fill the editable draft. Review the text before submitting.
+4. Enable **Mic**, click the mic and say “what time is it”. With app control enabled, supported voice commands like “open calculator” run immediately. The animated waveform reflects Windows input levels. If silent, stop capture, check Windows desktop microphone permissions, and choose an input in settings. Use an English Windows desktop speech pack.
+5. Press **Esc** or the square to stop. Wait for confirmation. Stopping cannot recall input already sent. While detached from the dashboard, Stop also clears local grants. Pause holds the next review. It cannot suspend an OS action already sent and the review still expires after three minutes. Undo for typed text prepares a Ctrl+Z command for review. Check the target and its most recent edit first.
+6. Drag by the orb, use **Ctrl+Alt+D** to dock or **Ctrl+Alt+T** to summon the palette. Ghost mode shrinks to an orb. Cyan indicates mic activity, amber indicates window capture and red indicates AI monitoring. The eye next to a selected target starts local capture. Click the observation title to see details. AI monitoring requires separate model permissions in the advanced dashboard and explicit confirmation.
+7. The tray offers **Advanced console** and **Quit OpenDive**. **Ctrl+Alt+O** also opens the dashboard. Configure the model and sharing there. Camera frames, browser demo wallpaper, prototype controls and sample jobs are not bundled into the island. Review history is in memory. Use again copies a visible request into a draft. Queued vision corrections apply at the next pending review, never automatically approve input, and expire with a finished task.
 
-**Ctrl+Alt+T** brings the bar to the pointer and focuses the field. The optional advanced console is available from the tray, **Ctrl+Alt+O**, or a fresh launch with `--console`. The console uses a local browser window. Live wake-word dictation is separate from the bar microphone.
+The browser test uses fixture events. Validate WebView2 startup, microphone selection, click targets, focus return, DPI changes and Stop on Windows before deployment. This preview supports one reviewed task at a time. The dashboard sections below also describe the native fallback.
 
 ## Windows access and screen privacy
 
@@ -216,9 +217,9 @@ python tools/browser_test.py /tmp/opendive
 
 ## Build and verify
 
-Use `python tools/package.py --island` to build the separately named preview in `dist/island`. The standard build keeps the original filenames.
+From `frontend`, run `npm ci` and `npm run build` with Node 24 to regenerate the checked-in JS and CSS. Go embeds the bundle. From the repository root run `python tools/island_test.py` with Playwright Chromium installed. Use `python tools/package.py --stitch` to build the separately named preview in `dist/stitch`. The standard build keeps the original filenames.
 
-The application uses the Go standard library. The release script uses the Python standard library for Win32 resources and packaging. Windows CI uses Go 1.27.5 and Python 3.15.3. The workflow pins each GitHub Action to a release commit and lists its version beside the pin.
+The Windows application uses the Go modules pinned in go.mod and the embedded frontend. The release script uses the Python standard library for Win32 resources and packaging. Windows CI uses Go 1.27.5 and Python 3.15.3. The workflow pins each GitHub Action to a release commit and lists its version beside the pin.
 
 ```powershell
 go vet ./...

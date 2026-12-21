@@ -1,0 +1,875 @@
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { animate, motion, useReducedMotion } from "motion/react";
+import {
+  Mic,
+  Settings,
+  History,
+  ArrowUp,
+  Square,
+  X,
+  Eye,
+  Check,
+  ArrowLeft,
+  Minimize2,
+  Monitor,
+  RotateCcw,
+  Pause,
+  Play,
+} from "lucide-react";
+import {
+  call,
+  send,
+  sizes,
+  go,
+  useIsland,
+  type View,
+  type Review,
+  type Win,
+  type Job,
+} from "./ipc";
+import { AudioWaveform } from "./AudioWaveform";
+import "./style.css";
+
+function useSize(view: View, light: boolean) {
+  const current = useRef<number[]>([180, 44, 22]);
+  useLayoutEffect(() => {
+    const from = current.current;
+    const to = sizes[view];
+    function update(t: number) {
+      const [width, height, radius] = (current.current = to.map((v, i) =>
+        Math.round(from[i] + (v - from[i]) * t),
+      ));
+      send("size", { width, height, radius });
+    }
+    if (light) {
+      update(1);
+      return;
+    }
+    const ctrl = animate(0, 1, {
+      duration: 0.32,
+      ease: [0.22, 1, 0.36, 1],
+      onUpdate: update,
+    });
+    return () => ctrl.stop();
+  }, [view, light]);
+}
+function Orb({ view }: { view: View }) {
+  const pressed = useRef<[number, number]>([0, 0]);
+  return (
+    <button
+      className={"ai-orb orb-" + (view === "approval" ? "warning" : view)}
+      aria-label="Open commands or drag island"
+      onPointerDown={(e) => {
+        pressed.current = [e.screenX, e.screenY];
+        send("drag");
+      }}
+      onClick={(e) => {
+        if (
+          ["idle", "hover", "collapsed"].includes(view) &&
+          (!e.detail ||
+            Math.hypot(
+              e.screenX - pressed.current[0],
+              e.screenY - pressed.current[1],
+            ) < 5)
+        )
+          go("command");
+      }}
+    >
+      <span className="ai-orb-fluid" />
+      <span className="ai-orb-core" />
+    </button>
+  );
+}
+
+function App() {
+  const { view, status: s, device, generation } = useIsland();
+  const [low, setLow] = useState(navigator.hardwareConcurrency <= 4);
+  const reduced = useReducedMotion();
+  const light = low || !!reduced;
+  const [goal, setGoal] = useState("");
+  const [edit, setEdit] = useState("");
+  const [error, setError] = useState("");
+  const [review, setReview] = useState<Review>();
+  const [windows, setWindows] = useState<Win[]>([]);
+  const [id, setId] = useState("");
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [vision, setVision] = useState(false);
+  const [pause, setPause] = useState(false);
+  const [stopPending, setStopping] = useState(false);
+  const [draining, setDraining] = useState(false);
+  const [queued, setQueued] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [access, setAccess] = useState({
+    mic: false,
+    input: false,
+    window: false,
+  });
+  const cancel = useRef(0);
+  const queue = useRef("");
+  const previous = useRef({ active: false, capture: false });
+  const action = useRef(false);
+  const selected = windows.find((w) => w.id === id);
+  const active = !!(
+    s?.mic ||
+    s?.running ||
+    s?.stream?.active ||
+    busy ||
+    review?.ticket
+  );
+  const panel = [
+    "command",
+    "timeline",
+    "approval",
+    "settings",
+    "error",
+  ].includes(view);
+  useSize(view, light);
+  function fail(e: unknown) {
+    setError(e instanceof Error ? e.message : String(e));
+    go("error");
+  }
+  function reset() {
+    cancel.current++;
+    queue.current = "";
+    setQueued(false);
+    setReview(undefined);
+    setPause(false);
+    setBusy(false);
+    action.current = false;
+    setEdit("");
+    setVision(false);
+    setWindows([]);
+    setId("");
+    setJobs([]);
+  }
+  async function stop() {
+    if (stopPending) return;
+    setStopping(true);
+    cancel.current++;
+    queue.current = "";
+    setQueued(false);
+    go("executing");
+    try {
+      await call("stop");
+      reset();
+      go("collapsed");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setStopping(false);
+    }
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void stop();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  useEffect(() => {
+    if (generation) {
+      reset();
+      if (!stopPending) {
+        const waiting = !!s?.draining;
+        setDraining(waiting);
+        go(waiting ? "executing" : "collapsed");
+      }
+    }
+  }, [generation]);
+  useEffect(() => {
+    if (!s) return;
+    if (s.locked) {
+      previous.current = { active: false, capture: false };
+      setGoal("");
+      reset();
+      go("collapsed");
+      return;
+    }
+    if (stopPending) return;
+    if (draining) {
+      if (!s.draining) {
+        setDraining(false);
+        go("collapsed");
+      }
+      return;
+    }
+    if (
+      (previous.current.active || view === "listening") &&
+      !s.voice.active &&
+      !s.mic
+    ) {
+      if (s.voice.reply) fail(s.voice.reply);
+      else if (view === "listening") go("collapsed");
+    }
+    if (
+      (previous.current.capture || view === "observation") &&
+      !s.stream.active
+    ) {
+      if (s.stream.error) fail(s.stream.error);
+      else if (view === "observation") go("collapsed");
+    }
+    previous.current = { active: s.voice.active, capture: s.stream.active };
+    if (["collapsed", "hover"].includes(view)) {
+      if (s.mic) go("listening");
+      else if (s.stream.active) go("observation");
+    }
+  }, [s]);
+  useEffect(() => {
+    if (view === "command" && review?.ticket) {
+      go("approval");
+      return;
+    }
+    if (view === "command" || view === "timeline") send("focus");
+    else if (
+      ["idle", "collapsed", "listening", "executing", "observation"].includes(
+        view,
+      )
+    )
+      send("blur");
+    if (view === "collapsed") setNotice("");
+    if (view === "settings")
+      setAccess({ mic: !!s?.allowMic, input: !!s?.input, window: !!s?.window });
+    if (view === "timeline") void call("history").then(setJobs).catch(fail);
+    if (view === "command" && s?.window)
+      void call("windows")
+        .then((ws) => setWindows(ws || []))
+        .catch(fail);
+    if (view === "success") {
+      const timer = setTimeout(() => go("collapsed"), 4500);
+      return () => clearTimeout(timer);
+    }
+  }, [view]);
+  async function run(
+    op: "start" | "advance" | "steer" | "switch",
+    text = goal,
+  ) {
+    if (action.current || pause || stopPending) return;
+    if (op === "start" && !text.trim()) return;
+    if (
+      op === "start" &&
+      !s?.input &&
+      !/^(help|what can you do\??)$/i.test(text.trim())
+    ) {
+      setNotice("Enable app control to run reviewed steps.");
+      go("settings");
+      return;
+    }
+    action.current = true;
+    setBusy(true);
+    const nonce = cancel.current;
+    go(op === "advance" ? "executing" : "thinking");
+    try {
+      let result = await call(op, {
+        goal: text.trim(),
+        id,
+        vision,
+        ticket: review?.ticket,
+      });
+      if (cancel.current !== nonce) return;
+      if (queue.current && result.visual && result.ticket) {
+        const correction = queue.current;
+        queue.current = "";
+        setQueued(false);
+        result = await call("steer", {
+          ticket: result.ticket,
+          goal: correction,
+        });
+        if (cancel.current !== nonce) return;
+      }
+      queue.current = "";
+      setQueued(false);
+      setReview(result);
+      go(result.phase === "done" ? "success" : "approval");
+    } catch (e) {
+      if (nonce === cancel.current) fail(e);
+    } finally {
+      if (nonce === cancel.current) {
+        action.current = false;
+        setBusy(false);
+      }
+    }
+  }
+  function voice() {
+    if (!s?.allowMic) {
+      setNotice("Enable mic, then click the mic again.");
+      go("settings");
+      return;
+    }
+    go("thinking");
+    void call("mic")
+      .then(() => go("listening"))
+      .catch(fail);
+  }
+  const mic = (
+    <button
+      className="mic"
+      title="Start microphone"
+      aria-label="Start microphone"
+      onClick={voice}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        send("device");
+      }}
+    >
+      <Mic size={18} />
+    </button>
+  );
+  const stopBtn = (
+    <button
+      title="Stop all (Esc)"
+      aria-label="Stop all"
+      onClick={stop}
+      disabled={stopPending}
+      className="border border-white/20 rounded-full"
+    >
+      <Square size={15} fill="currentColor" />
+    </button>
+  );
+  const back = (
+    <button
+      aria-label="Back"
+      onClick={() =>
+        go(
+          review?.ticket
+            ? "approval"
+            : busy
+              ? "executing"
+              : s?.stream?.active
+                ? "observation"
+                : s?.mic
+                  ? "listening"
+                  : "command",
+        )
+      }
+    >
+      <ArrowLeft size={17} />
+    </button>
+  );
+  const orb = <Orb view={view} />;
+  const picker = (
+    <select
+      aria-label="Target window"
+      value={id}
+      onChange={(e) => setId(e.target.value)}
+    >
+      <option value="">Choose a window</option>
+      {windows.map((w) => (
+        <option key={w.id} value={w.id}>
+          {w.title}
+        </option>
+      ))}
+    </select>
+  );
+  function content() {
+    switch (view) {
+      case "idle":
+        return orb;
+      case "collapsed":
+      case "hover":
+        return (
+          <>
+            {orb}
+            <button
+              className="flex-1 whitespace-nowrap"
+              onClick={() => go("command")}
+            >
+              Ask OpenDive
+            </button>
+            {view === "hover" && <kbd>Ctrl Alt T</kbd>}
+            {mic}
+          </>
+        );
+      case "command":
+        return (
+          <>
+            <div className="row">
+              {orb}
+              <strong className="flex-1">Ask OpenDive</strong>
+              {active ? stopBtn : mic}
+              <button title="Activity" onClick={() => go("timeline")}>
+                <History size={18} />
+              </button>
+              <button title="Settings" onClick={() => go("settings")}>
+                <Settings size={18} />
+              </button>
+              <button title="Ghost mode" onClick={() => go("idle")}>
+                <Minimize2 size={18} />
+              </button>
+              <button title="Collapse" onClick={() => go("collapsed")}>
+                <X size={18} />
+              </button>
+            </div>
+            <textarea
+              autoFocus
+              placeholder="What would you like me to do?"
+              maxLength={6000}
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  if (!active) void run("start");
+                }
+              }}
+            />
+            <div className="row">
+              {["Open calculator", "Open Notepad", "Help"].map((x) => (
+                <button key={x} className="tile" onClick={() => setGoal(x)}>
+                  {x}
+                </button>
+              ))}
+            </div>
+            <div className="row">
+              {s?.window ? (
+                picker
+              ) : (
+                <button onClick={() => go("settings")}>
+                  <Monitor size={16} /> Window access
+                </button>
+              )}
+              {selected && (
+                <button
+                  title="Observe locally"
+                  disabled={active}
+                  onClick={() =>
+                    void call("observe", { id, title: selected.title })
+                      .then(() => go("observation"))
+                      .catch(fail)
+                  }
+                >
+                  <Eye size={18} />
+                </button>
+              )}
+              {s?.vision && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={vision}
+                    onChange={(e) => setVision(e.target.checked)}
+                  />{" "}
+                  {s.provider}
+                </label>
+              )}
+              <small className="ml-auto">
+                {s?.paused
+                  ? "Access paused"
+                  : vision
+                    ? "Review sharing"
+                    : "Local · review first"}
+              </small>
+              <button
+                className="primary"
+                disabled={active || !goal.trim() || !s || s.paused}
+                onClick={() => run("start")}
+              >
+                Submit <ArrowUp size={16} />
+              </button>
+            </div>
+          </>
+        );
+      case "settings":
+        return (
+          <>
+            <div className="row">
+              {back}
+              <strong className="flex-1">Island settings</strong>
+              <button onClick={() => send("dashboard")}>Advanced</button>
+            </div>
+            <div className="row">
+              {(["mic", "input", "window"] as const).map((k, j) => (
+                <label key={k}>
+                  <input
+                    type="checkbox"
+                    checked={access[k]}
+                    onChange={(e) =>
+                      setAccess({ ...access, [k]: e.target.checked })
+                    }
+                  />{" "}
+                  {["Mic", "App control", "Window capture"][j]}
+                </label>
+              ))}
+            </div>
+            <small>
+              Replaces current grants for 30 min. Voice can run local commands
+              immediately with app control.
+            </small>
+            <div className="row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={low}
+                  onChange={(e) => setLow(e.target.checked)}
+                />{" "}
+                Low power
+              </label>
+              <button disabled={s?.mic} onClick={() => send("device")}>
+                Choose mic
+              </button>
+            </div>
+            <div className="row">
+              <small className="flex-1">
+                {notice || device || "Local access only"}
+              </small>
+              {active ? (
+                stopBtn
+              ) : (
+                <button
+                  className="primary"
+                  onClick={() =>
+                    void call("access", access)
+                      .then(() => go("collapsed"))
+                      .catch(fail)
+                  }
+                >
+                  Apply access
+                </button>
+              )}
+            </div>
+          </>
+        );
+      case "listening":
+        return (
+          <>
+            {orb}
+            {s?.voice?.reply ? (
+              <button
+                className="truncate flex-1"
+                onClick={() => go("timeline")}
+              >
+                <span className="truncate">{s.voice.reply}</span>
+              </button>
+            ) : (
+              <AudioWaveform peak={s?.peak || 0} />
+            )}
+            {s?.voice?.vendor && s.voice.vendor !== "offline" && (
+              <small>{s.voice.vendor}</small>
+            )}
+            {stopBtn}
+          </>
+        );
+      case "thinking":
+      case "executing":
+        return (
+          <>
+            {orb}
+            <button
+              className="flex-1 truncate"
+              disabled={stopPending || draining}
+              onClick={() => go("timeline")}
+            >
+              {stopPending || draining
+                ? "Stopping…"
+                : busy
+                  ? view === "thinking"
+                    ? "Preparing review…"
+                    : "Running approved step…"
+                  : "Starting microphone…"}
+            </button>
+            {stopBtn}
+          </>
+        );
+      case "observation":
+        return (
+          <>
+            <Eye color="#35d9ff" />
+            <button className="flex-1 min-w-0" onClick={() => go("timeline")}>
+              <span className="truncate">
+                {s?.watch ? "AI watching" : "Local capture"} ·{" "}
+                {s?.stream?.title}
+              </span>
+            </button>
+            <small>
+              {s?.stream?.changed}{" "}
+              {s?.stream?.changed === 1 ? "change" : "changes"}
+            </small>
+            {stopBtn}
+          </>
+        );
+      case "approval":
+        return (
+          <>
+            <div className="row">
+              {orb}
+              <strong className="flex-1">
+                {pause
+                  ? "Review paused"
+                  : review?.phase === "share"
+                    ? "Review before sharing"
+                    : "Approval required"}
+              </strong>
+              <small>Step {review?.round}</small>
+              {stopBtn}
+            </div>
+            <div className="overflow-auto">
+              <p>{review?.label}</p>
+              <small>{review?.detail}</small>
+            </div>
+            <div className="row">
+              <button onClick={() => setPause(!pause)}>
+                {pause ? <Play size={15} /> : <Pause size={15} />}
+                {pause ? "Resume" : "Pause"}
+              </button>
+              <button onClick={() => go("timeline")}>Details</button>
+              <button
+                className="primary ml-auto"
+                disabled={pause || (!s?.input && review?.phase !== "share")}
+                onClick={() =>
+                  review?.image ? go("timeline") : run("advance")
+                }
+              >
+                {review?.image
+                  ? "Review frame"
+                  : s?.input
+                    ? "Approve step"
+                    : "App control off"}
+              </button>
+            </div>
+          </>
+        );
+      case "timeline":
+        return (
+          <>
+            <div className="row">
+              {back}
+              <strong className="flex-1">Activity</strong>
+              {active && stopBtn}
+            </div>
+            <div className="overflow-auto flex-1 space-y-3">
+              {review && (
+                <>
+                  <p>
+                    {review.label} · {review.detail}
+                  </p>
+                  {review.point && (
+                    <p>
+                      Point ({review.point.x}, {review.point.y})
+                    </p>
+                  )}
+                  {review.image && (
+                    <img alt="Window for this step" src={review.image} />
+                  )}
+                </>
+              )}
+              {s?.voice?.reply && <p>{s.voice.reply}</p>}
+              {s?.stream?.active && (
+                <div>
+                  <p>
+                    {s.stream.title} · {s.stream.changed}{" "}
+                    {s.stream.changed === 1 ? "change" : "changes"}
+                  </p>
+                  <p>{s.watchError || s.watchResult}</p>
+                  {s.watch ? (
+                    <button
+                      className="tile"
+                      onClick={() => void call("unwatch").catch(fail)}
+                    >
+                      Stop AI sharing
+                    </button>
+                  ) : (
+                    s.vision && (
+                      <>
+                        <input
+                          className="w-full"
+                          placeholder="What should the model look for?"
+                          value={edit}
+                          onChange={(e) => setEdit(e.target.value)}
+                        />
+                        <button
+                          className="tile"
+                          disabled={!edit.trim()}
+                          onClick={() =>
+                            void call("watch", {
+                              id: s.stream.id,
+                              goal: edit,
+                              title: s.provider,
+                            }).catch(fail)
+                          }
+                        >
+                          Send changed frames and question to {s.provider} every
+                          5s · up to 60
+                        </button>
+                      </>
+                    )
+                  )}
+                </div>
+              )}
+              {jobs.length === 0 && !review && (
+                <small>No reviewed tasks yet</small>
+              )}
+              {jobs.map((j) => (
+                <div key={j.id}>
+                  <small>{j.state}</small>
+                  {!active && j.goal !== "Type text (hidden)" && (
+                    <button
+                      className="ml-2"
+                      title="Load for review"
+                      onClick={() => {
+                        setGoal(j.goal);
+                        setVision(false);
+                        go("command");
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      Use again
+                    </button>
+                  )}
+                  <p>
+                    {j.goal} · {j.result}
+                  </p>
+                </div>
+              ))}
+            </div>
+            {review?.image && (
+              <button
+                disabled={
+                  pause || busy || (review.phase !== "share" && !s?.input)
+                }
+                className="primary"
+                onClick={() => run("advance")}
+              >
+                {review.phase === "share"
+                  ? "Send reviewed frame"
+                  : "Approve step"}
+              </button>
+            )}
+            {vision && (busy || review?.ticket) && (
+              <>
+                <div className="row">
+                  <input
+                    placeholder={
+                      queued
+                        ? "Correction queued for next review"
+                        : "Correct the next step"
+                    }
+                    value={edit}
+                    onChange={(e) => setEdit(e.target.value)}
+                  />
+                  <button
+                    disabled={!edit.trim() || pause}
+                    onClick={() => {
+                      if (busy) {
+                        queue.current = edit;
+                        setQueued(true);
+                        setEdit("");
+                      } else void run("steer", edit);
+                    }}
+                  >
+                    {busy ? "Queue" : "Steer"}
+                  </button>
+                </div>
+                {!busy && (
+                  <div className="row">
+                    {picker}
+                    <button
+                      disabled={!id || pause}
+                      onClick={() => run("switch")}
+                    >
+                      Change target
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        );
+      case "success":
+        return (
+          <>
+            {orb}
+            <Check size={17} />
+            <button className="flex-1 min-w-0" onClick={() => go("timeline")}>
+              <span className="truncate">{review?.label}</span>
+            </button>
+            {!review?.visual && /^type /i.test(goal) && selected && (
+              <button
+                title="Review Ctrl+Z in the same window"
+                onClick={() => {
+                  setGoal("press ctrl+z");
+                  setVision(false);
+                  go("command");
+                }}
+              >
+                Undo…
+              </button>
+            )}
+            <button title="View result" onClick={() => go("timeline")}>
+              <History size={16} />
+            </button>
+          </>
+        );
+      case "error":
+        return (
+          <>
+            <div className="row">
+              {orb}
+              <p className="flex-1 overflow-auto max-h-14">{error}</p>
+              {stopBtn}
+              <button title="Review request" onClick={() => go("command")}>
+                <RotateCcw size={17} />
+              </button>
+            </div>
+          </>
+        );
+    }
+  }
+  return (
+    <main
+      className={"opendive-glass state-" + view + (light ? " light" : "")}
+      style={{ borderRadius: sizes[view][2] }}
+      onPointerEnter={() => {
+        if (view === "collapsed") go("hover");
+      }}
+      onPointerLeave={() => {
+        if (view === "hover") go("collapsed");
+      }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={async (e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (!f || active) return;
+        if (f.size > 5500 || !/[.](txt|md|csv|json)$/i.test(f.name)) {
+          fail("Drop a text file under 5.5 KB to review it.");
+          return;
+        }
+        const stamp = cancel.current;
+        const text = await f.text();
+        if (
+          stamp !== cancel.current ||
+          useIsland.getState().status?.locked ||
+          action.current
+        )
+          return;
+        setGoal(text);
+        go("command");
+      }}
+    >
+      <div className="privacy">
+        {s?.mic && <i title="Microphone active" className="bg-cyan-300" />}
+        {s?.stream?.active && (
+          <i title="Window capture active" className="bg-amber-300" />
+        )}
+        {s?.watch && <i title="AI sharing" className="bg-red-400" />}
+      </div>
+      <motion.section
+        key={view}
+        className={panel ? "panel" : ""}
+        initial={light ? false : { opacity: 0, y: 3 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22 }}
+      >
+        {content()}
+      </motion.section>
+    </main>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
+send("ready");
