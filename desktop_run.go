@@ -23,6 +23,9 @@ func desktopStateFor(g *grantSet) (desktopState, error) {
 type desktopState struct {
 	display display
 	focus   string
+	title   string
+	x, y    int
+	control voiceFocus
 }
 
 var readDesktop = func() (desktopState, error) { return desktopState{}, needAccess }
@@ -83,6 +86,19 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 			return "", needAccess
 		}
 		return s.runExample(ctx, g, demo, allowed)
+	}
+	if ref := switchReference(m.Goal); ref != "" {
+		if !g.follow {
+			return "", needAccess
+		}
+		state, err := activeDisplay()
+		if err != nil {
+			return "", err
+		}
+		if err = switchApp(ctx, state, ref, allowed); err != nil {
+			return "", err
+		}
+		return "Switched apps.", nil
 	}
 	local, known := localCommand(m.Goal)
 	if known && (local.Kind == "help" || local.Kind == "media") {
@@ -161,7 +177,7 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 			if isInk(a.Kind) {
 				mode = "guide"
 			}
-			if err = s.raw.act(ctx, id, mode, step); err != nil {
+			if err = s.raw.act(context.WithValue(ctx, desktopBinding{}, state), id, mode, step); err != nil {
 				return "", err
 			}
 		}

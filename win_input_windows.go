@@ -358,7 +358,19 @@ func (t winTarget) dragTo(ctx context.Context, start, end winPoint) (err error) 
 }
 
 func (t winTarget) drive(ctx context.Context, a Action) error {
-	if e := t.activate(ctx); e != nil {
+	binding, bound := ctx.Value(desktopBinding{}).(desktopState)
+	if bound {
+		current, err := boundState(binding.display, t)
+		if err != nil || current != binding {
+			return staleDesktop
+		}
+		if a.Kind == "type" {
+			return t.typeVoice(ctx, a.Text, binding.control)
+		}
+		if a.Kind == "press" && !binding.control.matches(foregroundFocus()) {
+			return staleDesktop
+		}
+	} else if e := t.activate(ctx); e != nil {
 		return e
 	}
 	if e := t.check(ctx, true, false); e != nil {

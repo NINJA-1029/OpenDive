@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"golang.org/x/sys/windows"
 	"os"
 	"strings"
@@ -12,13 +13,13 @@ func init() {
 			return desktopState{}, interrupted
 		}
 		h, _, _ := getFront.Call()
-		t, err := inspectWindowFrame(h)
+		t, err := inspectWindow(h)
 		if err != nil || t.pid == uint32(os.Getpid()) {
 			return desktopState{}, staleDesktop
 		}
 		for _, d := range monitors() {
 			if d.X == 0 && d.Y == 0 && d.W > 1 && d.H > 1 {
-				return desktopState{d, t.ID}, nil
+				return boundState(d, t)
 			}
 		}
 		return desktopState{}, layoutChanged
@@ -36,7 +37,7 @@ func init() {
 		if !ok {
 			return desktopState{}, layoutChanged
 		}
-		return desktopState{d, t.ID}, nil
+		return boundState(d, t)
 	}
 	desktopTarget = resolveDesktopTarget
 }
@@ -54,7 +55,7 @@ func resolveDesktopTarget(state desktopState, a Action, screen bool) (string, Ac
 		h, _, _ = getRoot.Call(child, 2)
 	}
 	t, err := inspectWindow(h)
-	if err != nil || t.pid == uint32(os.Getpid()) || ((!screen || !pointer) && t.ID != state.focus) {
+	if err != nil || t.pid == uint32(os.Getpid()) || t.ID != state.focus {
 		return "", a, staleDesktop
 	}
 	switch strings.ToLower(t.App) {
@@ -92,4 +93,51 @@ func resolveDesktopTarget(state desktopState, a Action, screen bool) (string, Ac
 		}
 	}
 	return t.ID, a, nil
+}
+
+func boundState(d display, t winTarget) (desktopState, error) {
+	f := foregroundFocus()
+	if !t.front() || f.window != 0 && f.window != t.handle {
+		return desktopState{}, staleDesktop
+	}
+	return desktopState{display: d, focus: t.ID, title: t.Title, x: int(t.area.left), y: int(t.area.top), control: f}, nil
+}
+func init() {
+	switchApp = func(ctx context.Context, before desktopState, ref string, allowed func() bool) error {
+		ws, err := listWindows()
+		if err != nil {
+			return err
+		}
+		ds := monitors()
+		var apps []appChoice
+		for _, w := range ws {
+			t, e := lookupWindow(w.ID)
+			if e != nil || t.pid == uint32(os.Getpid()) {
+				continue
+			}
+			if d, ok := displayForRect(ds, int(t.area.left), int(t.area.top), t.Width, t.Height); ok {
+				apps = append(apps, appChoice{t.ID, t.App, d})
+			}
+		}
+		id, e := chooseApp(ref, before.focus, apps, ds)
+		if e != nil {
+			return e
+		}
+		t, e := lookupWindow(id)
+		if e != nil {
+			return staleDesktop
+		}
+		now, e := activeDisplay()
+		if e != nil || now != before || !allowed() {
+			return staleDesktop
+		}
+		if e = t.activate(ctx); e != nil {
+			return e
+		}
+		after, e := activeDisplay()
+		if e != nil || after.focus != id || !allowed() {
+			return staleDesktop
+		}
+		return nil
+	}
 }
