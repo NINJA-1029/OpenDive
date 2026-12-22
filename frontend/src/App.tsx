@@ -31,11 +31,50 @@ import {
 import { AudioWaveform } from "./AudioWaveform";
 import "./style.css";
 
-function useSize(view: View, reduced: boolean) {
+function useSize(view: View, reduced: boolean, panel: boolean) {
+  const section = useRef<HTMLElement>(null);
+  const previous = useRef<View>(view);
   useLayoutEffect(() => {
     const [width, height, radius] = sizes[view];
     send("size", { width, height, radius, reduced });
-  }, [view, reduced]);
+    const from = previous.current;
+    previous.current = view;
+    const el = section.current;
+    if (!el) return;
+    if (view === "hover" || view === "collapsed") {
+      // The native window can reverse mid-flight. Reveal the hint only as
+      // space becomes available, without starting a second animation clock.
+      const hint = el.querySelector<HTMLElement>(".shortcut")!;
+      // Closing a large panel also crosses hover width. Do not flash a
+      // shortcut unless the pointer actually entered the compact bar.
+      if (view === "collapsed" && from !== "hover") {
+        hint.style.opacity = "0";
+        return;
+      }
+      const observer = new ResizeObserver(([entry]) => {
+        const t = Math.min(1, Math.max(0, (entry.contentRect.width - 38) / 18));
+        hint.style.opacity = String(t * t * (3 - 2 * t));
+      });
+      observer.observe(hint);
+      return () => observer.disconnect();
+    }
+    if (!panel || reduced) return;
+    // Lay out the destination once. Clip it during the native morph instead
+    // of rewrapping text and creating scrollbars at every intermediate size.
+    el.style.width = width - 2 + "px";
+    el.style.height = height - 2 + "px";
+    const release = () => {
+      el.style.removeProperty("width");
+      el.style.removeProperty("height");
+    };
+    // Restore fluid sizing even if the monitor work area capped the window.
+    const timer = window.setTimeout(release, 380);
+    return () => {
+      window.clearTimeout(timer);
+      release();
+    };
+  }, [view, reduced, panel]);
+  return section;
 }
 function Orb({ view }: { view: View }) {
   const pressed = useRef<[number, number]>([0, 0]);
@@ -127,7 +166,7 @@ function App() {
     "settings",
     "error",
   ].includes(view);
-  useSize(view, !!reduced);
+  const section = useSize(view, light, panel);
   const setup = s?.setup;
   const compact = view === "hover" || view === "collapsed";
   const leaveTimer = useRef<number | undefined>(undefined);
@@ -1029,11 +1068,16 @@ function App() {
         {s?.watch && <i title="AI sharing" className="bg-red-400" />}
       </div>
       <motion.section
+        ref={section}
         key={compact ? "compact" : view}
         className={panel ? "panel" : ""}
-        initial={light || compact ? false : { opacity: 0, y: 3 }}
+        initial={light || compact ? false : { opacity: 0, y: panel ? 4 : 0 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22 }}
+        transition={{
+          duration: light ? 0 : 0.17,
+          delay: panel && !light ? 0.13 : 0,
+          ease: "easeOut",
+        }}
       >
         {content()}
       </motion.section>

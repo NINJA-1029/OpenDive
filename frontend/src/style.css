@@ -226,15 +226,20 @@ body,
   margin: 0;
 }
 main.opendive-glass {
+  position: relative;
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  overflow: clip;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
   transition:
     border-color 0.28s,
     box-shadow 0.28s;
   background: #0b0b0ff5;
 }
 section {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -398,6 +403,8 @@ p {
 }
 
 :is(.state-collapsed, .state-hover) section {
+  max-width: 238px;
+  max-height: 46px;
   padding: 0 10px;
   gap: 0;
   container-type: inline-size;
@@ -426,26 +433,14 @@ p {
   display: flex;
   justify-content: center;
   opacity: 0;
-  transform: translateX(-3px);
-  transition:
-    opacity 100ms ease,
-    transform 140ms ease;
 }
 .shortcut kbd {
   font-size: 9px;
   flex: none;
 }
-@container (min-width: 213px) {
-  .state-hover .shortcut {
-    opacity: 1;
-    transform: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  main.opendive-glass,
-  .shortcut {
-    transition: none;
-  }
+main.opendive-glass.light {
+  transition: none;
+  backdrop-filter: none;
 }
 .state-error section.panel {
   padding: 10px 14px;
@@ -457,13 +452,6 @@ p {
 .state-approval section.panel {
   gap: 8px;
   padding: 14px 18px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .light .shortcut {
-    transition:
-      opacity 100ms ease,
-      transform 140ms ease !important;
-  }
 }
 .state-settings section.panel {
   gap: 5px;

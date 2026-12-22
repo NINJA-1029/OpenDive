@@ -37,3 +37,25 @@ func TestHoverMotion(t *testing.T) {
 		t.Fatal("reduced motion ignored")
 	}
 }
+
+func TestPaneRetracesOnRepeatedReversal(t *testing.T) {
+	start := time.Now()
+	base := paneSize{180, 44, 22}
+	m := paneMotion{to: base}
+	expand := islandMessage{Width: 240, Height: 48, Radius: 24}
+	shrink := islandMessage{Width: 180, Height: 44, Radius: 22}
+	m.target(start, expand)
+	first := m.at(start.Add(80 * time.Millisecond))
+	second := m.at(start.Add(120 * time.Millisecond))
+	m.target(start.Add(120*time.Millisecond), shrink)
+	if m.at(start.Add(160*time.Millisecond)) != first {
+		t.Fatal("collapse did not retrace the expansion")
+	}
+	m.target(start.Add(160*time.Millisecond), expand)
+	if m.at(start.Add(200*time.Millisecond)) != second {
+		t.Fatal("re-entry restarted the curve")
+	}
+	if m.at(start.Add(400*time.Millisecond)) != m.to {
+		t.Fatal("unfinished expansion")
+	}
+}

@@ -29,7 +29,8 @@ type islandPane struct {
 	drag         bool
 	snapX, snapY int
 	paneSize
-	pinned bool
+	pinned   bool
+	diameter uintptr
 }
 
 func (p *islandPane) layout(pin bool) {
@@ -81,7 +82,8 @@ func (p *islandPane) layout(pin bool) {
 	x = max(r[0], min(x, r[2]-w))
 	y = max(r[1], min(y, r[3]-h))
 	rect := winRect{x, y, x + w, y + h}
-	if p.rect == rect && p.pinned == pin {
+	d := uintptr(min(w, h, scale(p.radius*2)))
+	if p.rect == rect && p.pinned == pin && p.diameter == d {
 		return
 	}
 	sameSize := p.rect.right-p.rect.left == w && p.rect.bottom-p.rect.top == h
@@ -96,17 +98,20 @@ func (p *islandPane) layout(pin bool) {
 		after = ^uintptr(1)
 	}
 	winUI.NewProc("SetWindowPos").Call(p.h, after, uintptr(x), uintptr(y), uintptr(w), uintptr(h), flags)
-	if sameSize {
+	if sameSize && p.diameter == d {
 		return
 	}
-	d := uintptr(min(w, h, scale(p.radius*2)))
 	region, _, _ := winGDI.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(w+1), uintptr(h+1), d, d)
 	if region != 0 {
 		if ok, _, _ := winUI.NewProc("SetWindowRgn").Call(p.h, region, 0); ok == 0 {
 			winGDI.NewProc("DeleteObject").Call(region)
+		} else {
+			p.diameter = d
 		}
 	}
-	p.web.Resize()
+	if !sameSize {
+		p.web.Resize()
+	}
 }
 
 func (p *islandPane) emit(data any) {
@@ -224,9 +229,10 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 	translate := winUI.NewProc("TranslateMessage")
 	dispatch := winUI.NewProc("DispatchMessageW")
 	show := winUI.NewProc("ShowWindow")
-	tick := time.NewTicker(16 * time.Millisecond)
-	defer tick.Stop()
-	fast := false
+	// Wake immediately for WebView input. Sample only the newest geometry
+	// at the next frame deadline, even when pointer messages arrive in bursts.
+	wait := winUI.NewProc("MsgWaitForMultipleObjectsEx")
+	var frameDue time.Time
 	replies := make(chan map[string]any, 16)
 	var target uintptr
 	front := func() uintptr { v, _, _ := getFront.Call(); return v }
@@ -244,7 +250,14 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 		target = 0
 	}
 	for ctx.Err() == nil {
-		<-tick.C
+		delay := max(time.Duration(0), time.Until(frameDue))
+		if delay > 0 {
+			ms := uintptr((delay + time.Millisecond - 1) / time.Millisecond)
+			result, _, _ := wait.Call(0, 0, ms, 0x04ff, 0x0004) // QS_ALLINPUT, MWMO_INPUTAVAILABLE
+			if uint32(result) == 0xffffffff {
+				time.Sleep(delay)
+			}
+		}
 		for n := 0; n < 128; n++ {
 			if ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1); ok == 0 {
 				break
@@ -287,18 +300,18 @@ func (i *islandHost) stitch(ctx context.Context, s *service) bool {
 		}
 		if size.Op != "" {
 			morph.target(now, size)
+			frameDue = now
 			size = islandMessage{}
 		}
-		p.paneSize = morph.at(now)
-		moving := now.Before(morph.start.Add(morph.duration))
-		if moving != fast {
-			fast = moving
-			if moving {
-				tick.Reset(8 * time.Millisecond)
-			} else {
-				tick.Reset(16 * time.Millisecond)
-			}
+		if now.Before(frameDue) && urgent.Op == "" && len(inbox) == 0 && !broken && !p.drag {
+			continue
 		}
+		p.paneSize = morph.at(now)
+		interval := 16 * time.Millisecond
+		if now.Before(morph.start.Add(morph.duration)) || p.drag {
+			interval = 8 * time.Millisecond
+		}
+		frameDue = now.Add(interval)
 		m := urgent
 		urgent = islandMessage{}
 		if m.Op == "" {
