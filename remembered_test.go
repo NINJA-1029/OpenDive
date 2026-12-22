@@ -58,6 +58,13 @@ func TestPrimaryScreenRequiresLiveLocalGrant(t *testing.T) {
 	s.access = &accessControl{}
 	old := primaryImage
 	defer func() { primaryImage = old }()
+	read, source, inspect := readDesktop, readSourceNow, inspectControls
+	defer func() { readDesktop, readSourceNow, inspectControls = read, source, inspect }()
+	readDesktop = func() (desktopState, error) { return desktopState{focus: "w"}, nil }
+	readSourceNow = func(string) (readSource, error) { return readSource{Window: Window{Width: 80, Height: 80}}, nil }
+	inspectControls = func(context.Context, readSource, readQuery) (observation, error) {
+		return observation{State: "region", Bounds: [4]int{10, 10, 20, 20}}, nil
+	}
 	calls := 0
 	primaryImage = func(context.Context, *service, *grantSet) ([]byte, error) {
 		calls++
@@ -65,11 +72,11 @@ func TestPrimaryScreenRequiresLiveLocalGrant(t *testing.T) {
 		return []byte("frame"), nil
 	}
 	m := islandMessage{Goal: "describe this screen", ID: "primary", Vision: true}
-	if _, err := s.screenAnswer(t.Context(), m); err == nil || calls != 0 {
+	if _, err := s.regionQuestion(t.Context(), m); err == nil || calls != 0 {
 		t.Fatal("captured without permission")
 	}
 	s.access.current.Store(&grantSet{session: true, destination: localQwen(), permissions: permissions{Window: true, Pixels: true, Text: true}})
-	if _, err := s.screenAnswer(t.Context(), m); err != needAccess || calls != 1 {
+	if _, err := s.regionQuestion(t.Context(), m); err != needAccess || calls != 1 {
 		t.Fatal("did not stop after revocation", err)
 	}
 }

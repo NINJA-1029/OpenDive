@@ -294,6 +294,7 @@ function App() {
   async function run(
     op: "start" | "advance" | "steer" | "switch" | "ask",
     text = goal,
+    crop = false,
   ) {
     if (action.current || pause || stopPending) return;
     if (op === "start" && !text.trim()) return;
@@ -321,8 +322,8 @@ function App() {
     try {
       let result = await call(op, {
         goal: text.trim(),
-        id: primary && op === "start" ? "primary" : id,
-        vision: op !== "ask" && vision,
+        id: crop || (primary && op === "start") ? "primary" : id,
+        vision: crop || (op !== "ask" && vision),
         ticket: review?.ticket,
       });
       if (cancel.current !== nonce) return;
@@ -340,7 +341,9 @@ function App() {
       setQueued(false);
       setReview(result);
       go(
-        op === "ask" || result.detail === "Qwen3-VL · local answer"
+        op === "ask" ||
+          result.phase === "crop" ||
+          result.detail === "Qwen3-VL · local answer"
           ? "timeline"
           : result.phase === "done"
             ? "success"
@@ -503,7 +506,19 @@ function App() {
                   Ask Qwen
                 </button>
               )}
-              {["Open calculator", "Open Notepad", "Help"].map((x) => (
+              {primary && (
+                <button
+                  className="tile"
+                  disabled={active || !goal.trim()}
+                  onClick={() => run("ask", goal, true)}
+                >
+                  Preview focused control
+                </button>
+              )}
+              {(primary
+                ? ["Help"]
+                : ["Open calculator", "Open Notepad", "Help"]
+              ).map((x) => (
                 <button key={x} className="tile" onClick={() => setGoal(x)}>
                   {x}
                 </button>
@@ -911,17 +926,27 @@ function App() {
             {review?.image && (
               <button
                 disabled={
-                  pause || busy || (review.phase !== "share" && !s?.input)
+                  pause ||
+                  busy ||
+                  (review.phase !== "share" &&
+                    review.phase !== "crop" &&
+                    !s?.input)
                 }
                 className="primary"
-                onClick={() => run("advance")}
+                onClick={() =>
+                  review.phase === "crop"
+                    ? run("ask", goal, true)
+                    : run("advance")
+                }
               >
-                {review.phase === "share"
-                  ? "Send reviewed frame"
-                  : "Approve step"}
+                {review.phase === "crop"
+                  ? "Send crop to local Qwen"
+                  : review.phase === "share"
+                    ? "Send reviewed frame"
+                    : "Approve step"}
               </button>
             )}
-            {vision && (busy || review?.ticket) && (
+            {vision && review?.phase !== "crop" && (busy || review?.ticket) && (
               <>
                 <div className="row">
                   <input

@@ -19,6 +19,18 @@ if($req.Kind -eq 'ready'){
  $focused=[Windows.Automation.AutomationElement]::FocusedElement
  if(!$root.Current.IsEnabled -or !$focused -or !$focused.Current.IsEnabled -or $focused.Current.IsOffscreen -or $focused.Current.IsPassword){exit 2}
 }
+if($req.Kind -eq 'region'){
+ $node=[Windows.Automation.AutomationElement]::FocusedElement
+ if(!$node -or $node.Current.IsPassword -or $node.Current.IsOffscreen -or $node.Current.ProcessId -ne $root.Current.ProcessId){exit 2}
+ $r=$node.Current.BoundingRectangle
+ if($r.IsEmpty -or $r.Width -lt 2 -or $r.Height -lt 2){exit 2}
+ $x=[int][Math]::Ceiling($r.Left)
+ $y=[int][Math]::Ceiling($r.Top)
+ $w=[int][Math]::Floor($r.Right)-$x
+ $h=[int][Math]::Floor($r.Bottom)-$y
+ [Console]::Write((ConvertTo-Json -Compress -InputObject @{State='region';Bounds=@($x,$y,$w,$h)}))
+ exit
+}
 $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
 $queue=New-Object System.Collections.Queue
 $queue.Enqueue($root)

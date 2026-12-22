@@ -1,11 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"image"
-	"image/jpeg"
+
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -100,9 +99,16 @@ func capturePrimary(ctx context.Context, s *service, g *grantSet) ([]byte, error
 		if _, err := selected([]string{d.ID}, monitors()); err != nil {
 			return nil, err
 		}
-		var out bytes.Buffer
-		err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 87})
-		return out.Bytes(), err
+		if r, ok := ctx.Value(regionKey{}).(region); ok {
+			if r.state.display != d {
+				return nil, layoutChanged
+			}
+			img, err = r.crop(img)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return encodeRegion(img)
 	}
 	return nil, layoutChanged
 }

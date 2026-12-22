@@ -124,6 +124,7 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	region            atomic.Pointer[regionReview]
 	example           demoPair
 	reads             readGroup
 	islandWorkers     audioWorkers
@@ -181,6 +182,7 @@ func (s *service) stop(key bool) <-chan struct{} {
 // Reject starts already queued while this stop was in progress.
 func (s *service) stopLocked(key bool) <-chan struct{} {
 	defer s.stopEpoch.Add(1)
+	s.region.Store(nil)
 	if s.access != nil {
 		s.access.workspace.clear()
 	}

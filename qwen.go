@@ -47,18 +47,13 @@ func checkOllama(ctx context.Context, client *http.Client) error {
 
 var primaryImage = func(context.Context, *service, *grantSet) ([]byte, error) { return nil, needAccess }
 
-func (s *service) screenAnswer(ctx context.Context, m islandMessage) (string, error) {
-	g := s.access.read()
+func (s *service) screenAnswer(ctx context.Context, m islandMessage, frame []byte, g *grantSet) (string, error) {
 	p := localQwen()
 	allowed := func() bool {
 		return ctx.Err() == nil && g.session && g.Window && s.access.read() == g && s.access.sends(p, true) && s.stopEpoch.Load() == m.Epoch && s.safeScreen()
 	}
 	if !allowed() || unsafePrompt(m.Goal, nil) {
 		return "", needAccess
-	}
-	frame, err := primaryImage(ctx, s, g)
-	if err != nil {
-		return "", err
 	}
 	if len(frame) == 0 || !allowed() {
 		return "", needAccess
@@ -103,7 +98,7 @@ func (s *service) askQwen(parent context.Context, m islandMessage) (any, error) 
 	if m.Op == "start" && m.ID == "primary" && m.Vision && s.access.read().Input {
 		answer, err = s.runDesktop(ctx, m)
 	} else if m.Vision && m.ID == "primary" {
-		answer, err = s.screenAnswer(ctx, m)
+		return s.regionQuestion(ctx, m)
 	} else {
 		answer, err = voiceAnswer(ctx, p, m.Goal, "")
 	}
