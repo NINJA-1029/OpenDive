@@ -23,6 +23,21 @@ func init() {
 		}
 		return desktopState{}, layoutChanged
 	}
+	activeDisplay = func() (desktopState, error) {
+		if !trayUserDesktop() || escapeDown() {
+			return desktopState{}, interrupted
+		}
+		h, _, _ := getFront.Call()
+		t, err := inspectWindow(h)
+		if err != nil || t.pid == uint32(os.Getpid()) {
+			return desktopState{}, staleDesktop
+		}
+		d, ok := displayForRect(monitors(), int(t.area.left), int(t.area.top), t.Width, t.Height)
+		if !ok {
+			return desktopState{}, layoutChanged
+		}
+		return desktopState{d, t.ID}, nil
+	}
 	desktopTarget = resolveDesktopTarget
 }
 
@@ -34,7 +49,7 @@ func resolveDesktopTarget(state desktopState, a Action, screen bool) (string, Ac
 	d := state.display
 	pointer := a.Kind != "press" && a.Kind != "type"
 	if screen && pointer {
-		p := winPoint{int32((a.X*(d.W-1) + 500) / 1000), int32((a.Y*(d.H-1) + 500) / 1000)}
+		p := winPoint{int32(d.X + (a.X*(d.W-1)+500)/1000), int32(d.Y + (a.Y*(d.H-1)+500)/1000)}
 		child, _, _ := locate.Call(p.pair())
 		h, _, _ = getRoot.Call(child, 2)
 	}
@@ -61,8 +76,8 @@ func resolveDesktopTarget(state desktopState, a Action, screen bool) (string, Ac
 	}
 	if screen && pointer {
 		convert := func(x, y int) (int, int) {
-			dx := (x*(d.W-1)+500)/1000 - int(t.area.left)
-			dy := (y*(d.H-1)+500)/1000 - int(t.area.top)
+			dx := d.X + (x*(d.W-1)+500)/1000 - int(t.area.left)
+			dy := d.Y + (y*(d.H-1)+500)/1000 - int(t.area.top)
 			if dx < 0 || dy < 0 || dx >= t.Width || dy >= t.Height {
 				return -1, -1
 			}

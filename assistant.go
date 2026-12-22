@@ -127,6 +127,7 @@ type longPauseKey struct{}
 
 type conversation struct {
 	screen      func(context.Context, string) string
+	desktop     func(context.Context, string) string
 	requireWake bool
 	canDraft    func(voiceFocus) bool
 	ctx         context.Context
@@ -197,6 +198,9 @@ func (s *service) startVoice(r request, tray bool) error {
 	v := &conversation{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}), events: make(chan voiceEvent, 32),
 		screen: s.localScreen, requireWake: r.RequireWake, canDraft: supportedEditor, replyMode: r.Mode, focus: s.island.voiceFocus, act: s.permittedInput, say: say, settle: 350 * time.Millisecond,
+	}
+	if tray {
+		v.desktop = s.spokenDesktop
 	}
 	v.publish = func(phase, reply string) { c.update(v, phase, reply) }
 	if p.Vendor != "offline" {
@@ -412,7 +416,7 @@ const privacyReply = "I skipped that for privacy."
 // A cue is valid for a single recognition result. Never treat ambient speech
 // as a follow-up just because an earlier turn was addressed to the model.
 func modelQuestion(raw string) string {
-	if screenIntent(raw) != "" {
+	if _, ok := desktopPhrase(raw); ok || screenIntent(raw) != "" {
 		return ""
 	}
 	q, addressed := wakeCommand(raw)
@@ -429,6 +433,12 @@ func (v *conversation) respond(ctx context.Context, q, prior string, focus voice
 	return v.respondTurn(ctx, q, prior, focus, &voiceEvent{}, time.Time{})
 }
 func (v *conversation) respondTurn(ctx context.Context, q, prior string, focus voiceFocus, event *voiceEvent, blockedUntil time.Time) string {
+	if goal, ok := desktopPhrase(q); ok {
+		if v.desktop == nil || v.focus == nil || !focus.matches(v.focus()) {
+			return "Desktop focus changed. Please try again."
+		}
+		return v.desktop(ctx, goal)
+	}
 	if intent := screenIntent(q); intent != "" {
 		if strings.HasPrefix(intent, "local:") && v.focus != nil && !focus.matches(v.focus()) {
 			return "Focus changed. Please ask again."

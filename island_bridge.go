@@ -8,11 +8,11 @@ import (
 )
 
 type islandMessage struct {
-	Key, Op, Goal, Ticket, ID, Title, View                               string
-	Epoch                                                                uint64
-	Seq                                                                  int
-	Width, Height, Radius                                                int
-	Remember, Session, Qwen, Pixels, Mic, Input, Window, Vision, Reduced bool
+	Key, Op, Goal, Ticket, ID, Title, View                                       string
+	Epoch                                                                        uint64
+	Seq                                                                          int
+	Width, Height, Radius                                                        int
+	Follow, Remember, Session, Qwen, Pixels, Mic, Input, Window, Vision, Reduced bool
 }
 
 func decodeIsland(raw, key string) (islandMessage, bool) {
@@ -38,7 +38,7 @@ func (s *service) islandSnapshot() map[string]any {
 	s.audio.mu.Unlock()
 	watch := s.watch.status()
 	return map[string]any{
-		"remembered": g.remembered, "session": g.session, "askSession": s.askSession, "setup": s.setup.snapshot(), "epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
+		"follow": g.follow, "remembered": g.remembered, "session": g.session, "askSession": s.askSession, "setup": s.setup.snapshot(), "epoch": s.stopEpoch.Load(), "voice": v, "peak": s.assistant.takePeak(),
 		"mic": mic || v.Active || s.hands.running(), "stream": s.stream.Status(),
 		"watch": watch.Active, "watchResult": watch.Result, "watchError": watch.Error,
 		"busy": busy, "running": running,
@@ -137,7 +137,7 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 		if m.Qwen {
 			dest = localQwen()
 		}
-		p := permissions{Mic: m.Mic, Window: m.Window, Input: m.Input, Text: m.Qwen, Pixels: m.Pixels}
+		p := permissions{follow: m.Session && m.Follow && m.Window && m.Input, Mic: m.Mic, Window: m.Window, Input: m.Input, Text: m.Qwen, Pixels: m.Pixels}
 		old := s.access.read()
 		p.Private, p.Mask = old.Private, old.Mask
 		if (p.Window || p.Input) && !s.access.safe(p) {

@@ -10,6 +10,7 @@ import (
 var needAccess = errors.New("Open Access to allow this operation, then try again.")
 
 type permissions struct {
+	follow                                bool // Opt-in through the native island only.
 	Mic, Window, Input, Text, Pixels, MCP bool
 	Displays                              []string
 	Private                               string
