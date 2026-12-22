@@ -297,7 +297,7 @@ function App() {
       op === "start" &&
       !primary &&
       !s?.input &&
-      !/^(help|what can you do\??)$/i.test(text.trim())
+      !/^(help$|what can you do\??$|(?:opendive[, ]+)?(?:is .+ button (?:enabled|disabled|available)|find label |(?:check )?export status|(?:has|is) the export (?:finished|done)))/i.test(text.trim())
     ) {
       setNotice("Enable app control to run reviewed steps.");
       go("settings");

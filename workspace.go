@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -116,6 +117,9 @@ func screenIntent(q string) string {
 	if !ok {
 		return ""
 	}
+	if _, yes := parseRead(text); yes {
+		return "local:" + text
+	}
 	switch normalizedSpeech(text) {
 	case "what changed on my screen", "what changed on the screen", "what changed on my desktop", "compare my screen", "take a screen snapshot", "what s on my screen", "what is on my screen":
 		return "compare"
@@ -127,6 +131,14 @@ func screenIntent(q string) string {
 func (s *service) localScreen(ctx context.Context, intent string) string {
 	if ctx.Err() != nil {
 		return ""
+	}
+	if text, ok := strings.CutPrefix(intent, "local:"); ok {
+		q, _ := parseRead(text)
+		o, err := s.readLocal(ctx, "", q)
+		if err != nil {
+			return noReading.Error()
+		}
+		return o.answer()
 	}
 	if intent == "stop" {
 		s.startMu.Lock()

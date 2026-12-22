@@ -430,6 +430,9 @@ func (v *conversation) respond(ctx context.Context, q, prior string, focus voice
 }
 func (v *conversation) respondTurn(ctx context.Context, q, prior string, focus voiceFocus, event *voiceEvent, blockedUntil time.Time) string {
 	if intent := screenIntent(q); intent != "" {
+		if strings.HasPrefix(intent, "local:") && v.focus != nil && !focus.matches(v.focus()) {
+			return "Focus changed. Please ask again."
+		}
 		if v.screen == nil {
 			return "Screen access unavailable."
 		}

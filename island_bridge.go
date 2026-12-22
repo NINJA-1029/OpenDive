@@ -74,6 +74,9 @@ func (s *service) islandCall(ctx context.Context, m islandMessage) (any, error) 
 	if s.locked.Load() || ctx.Err() != nil || m.Epoch != s.stopEpoch.Load() {
 		return nil, errors.New("session changed")
 	}
+	if q, ok := parseRead(m.Goal); ok && (m.Op == "start" || m.Op == "ask") {
+		return s.readFromIsland(ctx, m, q)
+	}
 	switch m.Op {
 	case "pauseSetup":
 		s.setup.pause()
