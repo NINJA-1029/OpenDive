@@ -74,6 +74,11 @@ func (s *service) startWatch(r request) error {
 func (s *service) monitorFrames(ctx context.Context, gen uint64, id string, r request, interval time.Duration, limit int) {
 	w := &s.watch
 	var seq uint64
+	var last watchSample
+	var grant *grantSet
+	if s.access != nil {
+		grant = s.access.read()
+	}
 	var fail error
 	defer func() {
 		w.mu.Lock()
@@ -125,6 +130,16 @@ func (s *service) monitorFrames(ctx context.Context, gen uint64, id string, r re
 			continue
 		}
 		seq = info.Seq
+		if s.access != nil && s.access.read() != grant {
+			fail = needAccess
+			return
+		}
+		sample := sampleWatch(img)
+		if last.equivalent(sample) {
+			timer.Reset(interval)
+			continue
+		}
+		last = sample
 		w.mu.Lock()
 		if gen != w.generation || ctx.Err() != nil {
 			w.mu.Unlock()
@@ -151,7 +166,7 @@ func (s *service) monitorFrames(ctx context.Context, gen uint64, id string, r re
 			return
 		}
 		result := describe(a)
-		if len(latest) > 0 && changed(img, latest) {
+		if len(latest) > 0 && (!last.equivalent(sampleWatch(latest)) || r.Mode == "guide" && changed(img, latest)) {
 			result = "The window changed. Checking a newer image."
 		} else if r.Mode == "guide" {
 			switch a.Kind {
