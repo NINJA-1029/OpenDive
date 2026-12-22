@@ -45,6 +45,9 @@ func (s *service) spokenDesktop(ctx context.Context, goal string) string {
 	}
 	answer, err := s.runDesktop(context.WithValue(ctx, voiceDesktop{}, true), islandMessage{Epoch: s.stopEpoch.Load(), Goal: goal})
 	if err != nil {
+		if errors.Is(err, reviewStep) {
+			return reviewStep.Error()
+		}
 		if errors.Is(err, clarifyApp) {
 			return clarifyApp.Error()
 		}

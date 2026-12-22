@@ -100,7 +100,7 @@ func boundState(d display, t winTarget) (desktopState, error) {
 	if !t.front() || f.window != 0 && f.window != t.handle {
 		return desktopState{}, staleDesktop
 	}
-	return desktopState{display: d, focus: t.ID, title: t.Title, x: int(t.area.left), y: int(t.area.top), control: f}, nil
+	return desktopState{display: d, focus: t.ID, app: t.App, title: t.Title, x: int(t.area.left), y: int(t.area.top), control: f}, nil
 }
 func init() {
 	switchApp = func(ctx context.Context, before desktopState, ref string, allowed func() bool) error {
