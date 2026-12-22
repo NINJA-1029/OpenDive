@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,24 +13,24 @@ import (
 func TestAdaptiveCapture(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var s windowStream
-		calls := 0
-		moving := false
-		slow := false
+		var counter atomic.Int32
+		var moving atomic.Bool
+		var slow atomic.Bool
 		fx := streamFixture(func(ctx context.Context, _ string) ([]byte, error) {
-			calls++
-			if slow {
+			counter.Add(1)
+			if slow.Load() {
 				time.Sleep(750 * time.Millisecond)
 			}
-			if moving {
-				return []byte{byte(calls)}, nil
+			if moving.Load() {
+				return []byte{byte(counter.Load())}, nil
 			}
 			return []byte{1}, nil
 		})
 		time.Sleep(time.Minute)
-		if calls != 0 {
+		if counter.Load() != 0 {
 			t.Fatal("idle capture")
 		}
-		if _, e := s.Snapshot(t.Context(), fx, "a"); e != nil || calls != 1 {
+		if _, e := s.Snapshot(t.Context(), fx, "a"); e != nil || counter.Load() != 1 {
 			t.Fatal(e)
 		}
 		if e := s.Start(t.Context(), fx, "a", 5); e != nil {
@@ -37,28 +38,28 @@ func TestAdaptiveCapture(t *testing.T) {
 		}
 		time.Sleep(12 * time.Second)
 		synctest.Wait()
-		static := calls - 1
+		static := counter.Load() - 1
 		if static > 10 || static < 4 {
 			t.Fatal("static", static)
 		}
-		moving = true
+		moving.Store(true)
 		time.Sleep(12 * time.Second)
 		synctest.Wait()
-		video := calls - static - 1
+		video := counter.Load() - static - 1
 		if video < 10 || video > 30 {
 			t.Fatal("video", video)
 		}
-		slow = true
-		before := calls
+		slow.Store(true)
+		before := counter.Load()
 		time.Sleep(4 * time.Second)
 		synctest.Wait()
 		s.Stop()
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
-		if calls-before > 6 || s.Status().Active {
+		if counter.Load()-before > 6 || s.Status().Active {
 			t.Fatal("backlog")
 		}
-		t.Logf("static %d, video %d, slow %d", static, video, calls-before)
+		t.Logf("static %d, video %d, slow %d", static, video, counter.Load()-before)
 	})
 }
 func TestScrollSettle(t *testing.T) {

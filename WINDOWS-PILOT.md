@@ -39,3 +39,17 @@ Use a clean standard Windows account, disposable files, synthetic prompts and te
 | Download on a clean account | Follow only the published guide. Compare Get-FileHash -Algorithm SHA256 against the published digest, verify extracted files and launch the matching version. | Pending #15 |
 
 Block release on any unresolved P0 or missing release evidence. Record the final decision, its owner and date in #33.
+
+## Local context and two-app pilot (#41–#45)
+
+On an interactive Windows test desktop with English OCR support, run the opt-in fixture from PowerShell.
+
+```powershell
+$env:OPENDIVE_NATIVE_READ = "1"
+go test -v -count=1 -run '^TestNativeReadPilot$' .
+Remove-Item Env:OPENDIVE_NATIVE_READ
+```
+
+The fixture checks enabled and disabled buttons, a masked message, an unmasked OCR result and a password edit. Repeat the README local checks with a browser, a custom-drawn surface, a nonresponding test app and a machine missing the requested language. Record time to cancel, source changes and the provider request count. Verify no private text reaches Activity.
+
+Use the README spoken desktop pilot on a low-end PC. Record display positions and scaling, readiness time, the number of Edge launches and notes before and after swapping, and behavior on Stop. Keep the temporary note only as long as needed. Do not use personal tabs or documents.
