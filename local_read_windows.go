@@ -15,6 +15,10 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 $req=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $root=[Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$req.Handle)
+if($req.Kind -eq 'ready'){
+ $focused=[Windows.Automation.AutomationElement]::FocusedElement
+ if(!$root.Current.IsEnabled -or !$focused -or !$focused.Current.IsEnabled -or $focused.Current.IsOffscreen -or $focused.Current.IsPassword){exit 2}
+}
 $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
 $queue=New-Object System.Collections.Queue
 $queue.Enqueue($root)
@@ -31,6 +35,7 @@ while($queue.Count -and $left -gt 0){
   $r=$c.BoundingRectangle
   $role=$c.ControlType.ProgrammaticName
   if(!$c.IsOffscreen -and $r.Width -gt 0 -and $r.Height -gt 0 -and $screen.IntersectsWith($r) -and $role -ne 'ControlType.Edit'){
+   if($req.Kind -eq 'ready' -and $role -eq 'ControlType.ProgressBar'){exit 2}
    $queue.Enqueue($node)
    $state=''
    if(($req.Kind -eq 'button' -and $role -eq 'ControlType.Button') -or ($req.Kind -in 'label','export' -and $role -in 'ControlType.Text','ControlType.StatusBar','ControlType.ProgressBar')){
@@ -53,11 +58,23 @@ while($queue.Count -and $left -gt 0){
  }
 }
 if($left -eq 0){exit 2}
+if($req.Kind -eq 'ready'){$match=@{State='ready'}}
 if(!$match){$match=@{State=''}}
 [Console]::Write((ConvertTo-Json -Compress -InputObject $match))
 `
 
 func init() {
+	probeTarget = func(ctx context.Context, d desktopState) bool {
+		if d.control.window == 0 || !d.control.matches(foregroundFocus()) {
+			return false
+		}
+		src, e := readSourceNow(d.focus)
+		if e != nil {
+			return false
+		}
+		o, e := inspectControls(ctx, src, readQuery{Kind: "ready"})
+		return e == nil && o.State == "ready"
+	}
 	readSourceNow = func(id string) (readSource, error) {
 		h, _, _ := getFront.Call()
 		t, err := inspectWindow(h)

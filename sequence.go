@@ -54,7 +54,7 @@ func (s *service) runSteps(ctx context.Context, g *grantSet, steps []Action, all
 			return "", fmt.Errorf("After %d steps: %w", i, staleDesktop)
 		}
 		if a.Kind == "switch" {
-			err = switchApp(ctx, state, a.Text, allowed)
+			err = switchApp(ctx, state, a.Text, allowed, &state)
 		} else {
 			if a.Kind == "type" && !strings.EqualFold(state.app, "notepad.exe") {
 				return "", reviewStep
@@ -82,14 +82,6 @@ func (s *service) runSteps(ctx context.Context, g *grantSet, steps []Action, all
 		}
 	}
 	return fmt.Sprintf("Ran %d steps.", len(steps)), nil
-}
-
-func afterStep(ctx context.Context, state desktopState, a Action, allowed func() bool) (desktopState, error) {
-	now, e := activeDisplay()
-	if e != nil || !allowed() || a.Kind == "open" && (!strings.EqualFold(now.app, "notepad.exe") || now.focus == state.focus) || a.Kind != "open" && a.Kind != "switch" && now.focus != state.focus {
-		return now, staleDesktop
-	}
-	return now, nil
 }
 
 // A page cannot supply authorization to type, submit, or click. For an

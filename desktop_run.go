@@ -101,7 +101,7 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 		if err != nil {
 			return "", err
 		}
-		if err = switchApp(ctx, state, ref, allowed); err != nil {
+		if err = switchApp(ctx, state, ref, allowed, &state); err != nil {
 			return "", err
 		}
 		return "Switched apps.", nil

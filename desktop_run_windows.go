@@ -103,7 +103,7 @@ func boundState(d display, t winTarget) (desktopState, error) {
 	return desktopState{display: d, focus: t.ID, app: t.App, title: t.Title, x: int(t.area.left), y: int(t.area.top), control: f}, nil
 }
 func init() {
-	switchApp = func(ctx context.Context, before desktopState, ref string, allowed func() bool) error {
+	switchApp = func(ctx context.Context, before desktopState, ref string, allowed func() bool, resolved *desktopState) error {
 		ws, err := listWindows()
 		if err != nil {
 			return err
@@ -135,6 +135,7 @@ func init() {
 			return e
 		}
 		after, e := activeDisplay()
+		*resolved = after
 		if e != nil || after.focus != id || !allowed() {
 			return staleDesktop
 		}

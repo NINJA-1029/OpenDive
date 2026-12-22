@@ -14,7 +14,7 @@ type appChoice struct {
 }
 type desktopBinding struct{}
 
-var switchApp = func(context.Context, desktopState, string, func() bool) error { return clarifyApp }
+var switchApp = func(context.Context, desktopState, string, func() bool, *desktopState) error { return clarifyApp }
 
 func switchReference(goal string) string {
 	q := normalizedSpeech(goal)
