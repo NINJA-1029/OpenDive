@@ -292,3 +292,9 @@ Use offline mode and the local “What time is it?” command. Test each conditi
 | Stop from the island while speaking | Playback ends and Windows releases microphone access. |
 
 For each failure, record the case, setup, ordered steps, expected and actual result, frequency and whether restarting restored operation. Report these under [issue #8](https://github.com/NINJA-1029/OpenDive/issues/8). Leave untested combinations marked pending.
+
+### Read a window locally
+
+With window access, focus the intended app. Ask “OpenDive, is the Save button enabled?”, “OpenDive, find label Ready” or “OpenDive, check export status”. You can also submit those questions from the island. Keep the same window in front. These checks never invoke controls or call a model. They use a disposable Windows UI Automation worker with a 256-node limit and a 2.5-second timeout. An ambiguous, protected or failed traversal returns no reading.
+
+Only a successful traversal with no match can fall back to local OCR for a label or export message. A custom privacy mask disables UIA name matching. The window worker applies the masks before recognition, scales the longest edge to at most 1440 pixels and checks the installed engine's MaxImageDimension. Windows PowerShell and Windows.Media.Ocr use an installed Windows user language pack. These Windows components are covered by the Windows license and are not redistributed. If unavailable in the portable process, the check fails locally. Windows OCR provides no numeric confidence here. Require a unique exact normalized line and valid bounds. Only the matching status and bounds leave the local capture worker. No raw text is saved to Activity or sent to a provider.

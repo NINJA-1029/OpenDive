@@ -33,7 +33,7 @@ while($queue.Count -and $left -gt 0){
   if(!$c.IsOffscreen -and $r.Width -gt 0 -and $r.Height -gt 0 -and $screen.IntersectsWith($r) -and $role -ne 'ControlType.Edit'){
    $queue.Enqueue($node)
    $state=''
-   if(($req.Kind -eq 'button' -and $role -eq 'ControlType.Button') -or ($req.Kind -ne 'button' -and $role -in 'ControlType.Text','ControlType.StatusBar','ControlType.ProgressBar')){
+   if(($req.Kind -eq 'button' -and $role -eq 'ControlType.Button') -or ($req.Kind -in 'label','export' -and $role -in 'ControlType.Text','ControlType.StatusBar','ControlType.ProgressBar')){
     $name=($c.Name -replace '[^\p{L}\p{Nd}]+',' ').Trim()
     if($req.Kind -eq 'export'){
      if($name -match '^export (finished|complete|completed|succeeded|successful)$'){$state='complete'}

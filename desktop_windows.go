@@ -213,6 +213,7 @@ func openBuiltIn(name string) error {
 var captureSlot = make(chan struct{}, 1)
 
 type frameRequest struct {
+	Read      *readQuery
 	Mask      []int
 	ID        string
 	Selection *Window
@@ -228,6 +229,9 @@ func init() {
 		os.Exit(1)
 	}
 	ctx := context.Background()
+	if req.Read != nil {
+		ctx = context.WithValue(ctx, localTextKey{}, *req.Read)
+	}
 	if req.Selection != nil {
 		ctx = context.WithValue(ctx, captureSelection{}, *req.Selection)
 	}
@@ -247,6 +251,9 @@ func capture(ctx context.Context, id string) ([]byte, error) {
 		return nil, err
 	}
 	req := frameRequest{ID: id}
+	if q, ok := ctx.Value(localTextKey{}).(readQuery); ok {
+		req.Read = &q
+	}
 	req.Mask, _ = ctx.Value(maskKey{}).([]int)
 	if w, ok := ctx.Value(captureSelection{}).(Window); ok {
 		req.Selection = &w
@@ -371,6 +378,20 @@ func renderWindow(ctx context.Context, id string) ([]byte, error) {
 		return nil, fail
 	}
 	if mask, enabled := ctx.Value(maskKey{}).([]int); enabled {
+		if q, ok := ctx.Value(localTextKey{}).(readQuery); ok {
+			if err := maskRegions(img, mask, nil); err != nil {
+				return nil, err
+			}
+			out, err := readLocalLines(ctx, img, q)
+			if err != nil {
+				return nil, err
+			}
+			fresh, err := lookupWindow(id)
+			if err != nil || fresh.Window != t.Window || fresh.area != t.area {
+				return nil, staleWindow
+			}
+			return json.Marshal(out)
+		}
 		if err := protectImage(ctx, img, mask); err != nil {
 			return nil, err
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 )
 
 type readQuery struct{ Kind, Label string }
@@ -87,16 +86,12 @@ func (s *service) readLocal(ctx context.Context, id string, q readQuery) (observ
 		now, err := readSourceNow(id)
 		return err == nil && now == src
 	}
-	if len(g.Mask) != 0 {
-		return observation{}, needAccess
-	}
-	child, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	defer cancel()
-	out, err := inspectControls(child, src, q)
+	k := readKey{g, src, q, epoch}
+	out, err := s.reads.run(ctx, k, func() (observation, error) { return resolveRead(ctx, k, current) })
 	if !current() {
 		return observation{}, needAccess
 	}
-	if err != nil || child.Err() != nil || out.State == "" {
+	if err != nil || out.State == "" {
 		return observation{}, noReading
 	}
 	return out, nil
