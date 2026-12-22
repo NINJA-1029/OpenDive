@@ -90,6 +90,19 @@ func (s *service) monitorFrames(ctx context.Context, gen uint64, id string, r re
 			w.stopFn = nil
 		}
 	}()
+	if q, ok := parseRead(r.Goal); ok && q.Kind == "watch" {
+		o, err := s.awaitExport(ctx, id)
+		w.mu.Lock()
+		if w.generation == gen && ctx.Err() == nil {
+			if err != nil {
+				fail = err
+			} else {
+				w.info.Result = o.answer()
+			}
+		}
+		w.mu.Unlock()
+		return
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	prefix := "Watch this window. Give a short observation or answer with kind done. Never perform input. "

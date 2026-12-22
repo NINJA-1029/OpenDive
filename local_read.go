@@ -28,6 +28,8 @@ func parseRead(raw string) (readQuery, bool) {
 	}
 	text := normalizedSpeech(raw)
 	switch text {
+	case "tell me when the export finishes", "tell me when export finishes", "tell me when the export is done", "watch export", "watch the export":
+		return readQuery{Kind: "watch"}, true
 	case "export status", "check export status", "is the export finished", "has the export finished", "is the export done":
 		return readQuery{Kind: "export"}, true
 	}
@@ -61,6 +63,9 @@ func (o observation) answer() string {
 }
 
 func (s *service) readLocal(ctx context.Context, id string, q readQuery) (observation, error) {
+	if q.Kind == "watch" && s.access != nil {
+		return s.awaitExport(ctx, id)
+	}
 	if s.access == nil || len(q.Label) > 80 || q.Kind != "export" && (q.Label == "" || privateText(q.Label) || unsafePrompt(q.Label, nil)) {
 		return observation{}, needAccess
 	}
