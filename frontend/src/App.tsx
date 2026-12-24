@@ -79,6 +79,7 @@ function App() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [visionChoice, setVision] = useState<boolean>();
   const vision = !!s?.vision && (visionChoice ?? !!s?.qwen);
+  const [follow, setFollow] = useState(false);
   const [remember, setRemember] = useState(true);
   const primary = vision && s?.qwen && s.session && !id;
   const [pause, setPause] = useState(false);
@@ -103,7 +104,9 @@ function App() {
     setNotice("");
     void call(
       "access",
-      revoke ? { session: true } : { ...access, session: true, remember },
+      revoke
+        ? { session: true }
+        : { ...access, session: true, remember, follow },
     )
       .then(() => go("collapsed"))
       .catch((e) => setNotice(e.message));
@@ -254,6 +257,7 @@ function App() {
       send("blur");
     if (view === "collapsed") setNotice("");
     if (view === "settings") {
+      setFollow(!!s?.follow);
       setRemember(s?.session ? !!s.remembered : true);
       const current = !!(
         s?.session ||
@@ -297,7 +301,9 @@ function App() {
       op === "start" &&
       !primary &&
       !s?.input &&
-      !/^(help|what can you do\??)$/i.test(text.trim())
+      !/^(help$|what can you do\??$|(?:opendive[, ]+)?(?:is .+ button (?:enabled|disabled|available)|find label |watch (?:the )?export|tell me when (?:the )?export |(?:check )?export status|(?:has|is) the export (?:finished|done)))/i.test(
+        text.trim(),
+      )
     ) {
       setNotice("Enable app control to run reviewed steps.");
       go("settings");
@@ -415,7 +421,9 @@ function App() {
     >
       <option value="">
         {vision && s?.qwen && s.session
-          ? "Desktop · primary"
+          ? s.follow
+            ? "Desktop · active display"
+            : "Desktop · primary"
           : "Choose a window"}
       </option>
       {windows.map((w) => (
@@ -567,6 +575,18 @@ function App() {
                   Remember access
                 </label>
               </strong>
+              <label
+                className="follow"
+                title="Enable spoken desktop tasks and follow the foreground app across displays"
+              >
+                <input
+                  type="checkbox"
+                  checked={follow}
+                  disabled={!access.window || !access.input}
+                  onChange={(e) => setFollow(e.target.checked)}
+                />{" "}
+                Voice + all displays
+              </label>
               <button onClick={() => send("dashboard")}>Advanced</button>
             </div>
             <div className="session-options">
@@ -615,8 +635,8 @@ function App() {
                     <button onClick={() => setCustom(true)}>Customize</button>
                   </div>
                   <p>
-                    Voice and desktop tasks act automatically. Local Qwen sees
-                    masked images. Esc stops control.
+                    Voice and desktop tasks can act immediately. Local Qwen sees
+                    the masked active display when following. Esc stops control.
                   </p>
                 </>
               )}

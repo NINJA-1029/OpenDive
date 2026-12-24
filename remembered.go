@@ -9,6 +9,7 @@ import (
 
 // Only local island permissions can be restored. No endpoint, MCP, or live activity.
 type rememberedAccess struct {
+	Follow                           bool
 	Mic, Input, Window, Qwen, Pixels bool
 	Private                          string
 	Mask                             []int
@@ -37,7 +38,7 @@ func saveIslandAccess(p permissions, remember bool) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(rememberedAccess{p.Mic, p.Input, p.Window, p.Text, p.Pixels, p.Private, p.Mask})
+	data, err := json.Marshal(rememberedAccess{p.follow, p.Mic, p.Input, p.Window, p.Text, p.Pixels, p.Private, p.Mask})
 	if err != nil {
 		return err
 	}
@@ -54,7 +55,7 @@ func (a *accessControl) restoreIslandAccess() {
 	if err != nil || len(data) > 8192 || json.Unmarshal(data, &v) != nil || !validMask(v.Mask) || v.Pixels && (!v.Window || !v.Qwen) {
 		return
 	}
-	p := permissions{Mic: v.Mic, Input: v.Input, Window: v.Window, Text: v.Qwen, Pixels: v.Pixels, Private: v.Private, Mask: v.Mask}
+	p := permissions{follow: v.Follow, Mic: v.Mic, Input: v.Input, Window: v.Window, Text: v.Qwen, Pixels: v.Pixels, Private: v.Private, Mask: v.Mask}
 	if (p.Input || p.Window) && !a.safe(p) {
 		return
 	}

@@ -72,7 +72,11 @@ func (s *service) exclusions() ([2]winRect, error) {
 }
 func capturePrimary(ctx context.Context, s *service, g *grantSet) ([]byte, error) {
 	for _, d := range monitors() {
-		if d.X != 0 || d.Y != 0 || d.W <= 0 || d.H <= 0 {
+		want, ok := ctx.Value(displayContext{}).(display)
+		if ok && want.ID != "" && (want != d || !g.follow && (d.X != 0 || d.Y != 0)) {
+			continue
+		}
+		if (!ok || want.ID == "") && (d.X != 0 || d.Y != 0) || d.W <= 1 || d.H <= 1 {
 			continue
 		}
 		longest := max(1440, d.W, d.H)
@@ -87,7 +91,7 @@ func capturePrimary(ctx context.Context, s *service, g *grantSet) ([]byte, error
 		}
 		for _, r := range omit {
 			if r != (winRect{}) {
-				cover(img, image.Rect(int(r.left)*w/d.W, int(r.top)*h/d.H, int(r.right)*w/d.W, int(r.bottom)*h/d.H))
+				cover(img, image.Rect((int(r.left)-d.X)*w/d.W, (int(r.top)-d.Y)*h/d.H, (int(r.right)-d.X)*w/d.W, (int(r.bottom)-d.Y)*h/d.H))
 			}
 		}
 		if err := protectImage(ctx, img, g.Mask); err != nil {

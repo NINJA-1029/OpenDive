@@ -153,6 +153,10 @@ func (s *windowStream) startSelected(ctx context.Context, fx effects, id, title 
 }
 
 func (s *windowStream) pump(run *streamRun, fx effects, id string, period time.Duration) {
+	pace := samplePace{period: period}
+	events := make(chan struct{}, 1)
+	unsubscribe := subscribeWindow(id, events)
+	defer unsubscribe()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -164,6 +168,11 @@ func (s *windowStream) pump(run *streamRun, fx effects, id string, period time.D
 			}
 			s.mu.Unlock()
 			return
+		case <-events:
+			if !pace.last.IsZero() && (pace.burst.IsZero() || time.Since(pace.burst) < 800*time.Millisecond) {
+				timer.Reset(pace.settle(time.Now()))
+			}
+			continue
 		case <-timer.C:
 		}
 		started := time.Now()
@@ -184,7 +193,8 @@ func (s *windowStream) pump(run *streamRun, fx effects, id string, period time.D
 			return
 		}
 		s.info.Captured = now.UnixMilli()
-		if !bytes.Equal(s.frame, frame) {
+		different := !bytes.Equal(s.frame, frame)
+		if different {
 			s.serial++
 			s.info.Seq = s.serial
 			s.info.Changed++
@@ -192,7 +202,7 @@ func (s *windowStream) pump(run *streamRun, fx effects, id string, period time.D
 		}
 		s.mu.Unlock()
 		// Do not accumulate missed ticks or catch up with a burst of frames.
-		timer.Reset(max(20*time.Millisecond, period-time.Since(started)))
+		timer.Reset(pace.next(started, different))
 	}
 }
 

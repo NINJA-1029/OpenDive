@@ -124,6 +124,8 @@ func (a *audioState) start(ctx context.Context, dictate bool, text string) {
 }
 
 type service struct {
+	example           demoPair
+	reads             readGroup
 	islandWorkers     audioWorkers
 	askSession        bool
 	setup             modelSetup

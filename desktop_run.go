@@ -8,6 +8,18 @@ import (
 )
 
 type desktopContext struct{}
+type displayContext struct{}
+type voiceDesktop struct{}
+
+var activeDisplay = func() (desktopState, error) { return readDesktop() }
+
+func desktopStateFor(g *grantSet) (desktopState, error) {
+	if g.follow {
+		return activeDisplay()
+	}
+	return readDesktop()
+}
+
 type desktopState struct {
 	display display
 	focus   string
@@ -30,7 +42,7 @@ func desktopDelay(ctx context.Context) error {
 func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer string, runErr error) {
 	a := &s.activity
 	a.mu.Lock()
-	if a.running != "" || s.assistant.status().Active || s.stream.Status().Active || s.hands.running() || s.stopEpoch.Load() != m.Epoch || ctx.Err() != nil {
+	if a.running != "" || (s.assistant.status().Active && ctx.Value(voiceDesktop{}) != true) || s.stream.Status().Active || s.hands.running() || s.stopEpoch.Load() != m.Epoch || ctx.Err() != nil {
 		a.mu.Unlock()
 		return "", errors.New("Stop the current task before starting desktop control.")
 	}
@@ -63,6 +75,15 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 	if !allowed() {
 		return "", needAccess
 	}
+	if ctx.Value(voiceDesktop{}) == true && (!g.follow || !g.Mic) {
+		return "", needAccess
+	}
+	if demo := demoGoal(m.Goal); demo != "" {
+		if !g.follow {
+			return "", needAccess
+		}
+		return s.runExample(ctx, g, demo, allowed)
+	}
 	local, known := localCommand(m.Goal)
 	if known && (local.Kind == "help" || local.Kind == "media") {
 		return consoleCapabilityHelp(), nil
@@ -79,13 +100,14 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 		if !allowed() {
 			return "", needAccess
 		}
-		state, err := readDesktop()
+		state, err := desktopStateFor(g)
 		if err != nil {
 			return "", err
 		}
 		a := local
 		if !known {
-			frame, err := primaryImage(ctx, s, g)
+			frameCtx := context.WithValue(ctx, displayContext{}, state.display)
+			frame, err := primaryImage(frameCtx, s, g)
 			if err != nil {
 				return "", err
 			}
@@ -106,7 +128,7 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 				return a.Text, nil
 			}
 			if a.Kind != "wait" {
-				fresh, err := primaryImage(ctx, s, g)
+				fresh, err := primaryImage(frameCtx, s, g)
 				if err != nil {
 					return "", err
 				}
@@ -124,7 +146,7 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 			if !allowed() {
 				return "", needAccess
 			}
-			current, err := readDesktop()
+			current, err := desktopStateFor(g)
 			if err != nil || state != current {
 				return "", staleDesktop
 			}
@@ -154,6 +176,6 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 var staleDesktop = errors.New("The active app or display changed. Desktop control stopped.")
 
 func desktopRules() string {
-	rules := strings.Replace(visionRules, "You see one window.", "You see the primary Windows desktop. Use screen coordinates. Click a visible app to focus it before typing.", 1)
+	rules := strings.Replace(visionRules, "You see one window.", "You see one authorized Windows display. Use screen coordinates. Click a visible app to focus it before typing.", 1)
 	return strings.Replace(rules, "After each action the user decides whether to continue with a new image.", "Actions execute automatically. Inspect the new image after each step and return done as soon as the goal is met.", 1)
 }
