@@ -88,6 +88,20 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 	if known && (local.Kind == "help" || local.Kind == "media") {
 		return consoleCapabilityHelp(), nil
 	}
+	// Fixed built-in launches don't depend on the foreground window.
+	if known && local.Kind == "open" && routineLocal(local) {
+		if err := validate(local, false); err != nil {
+			return "", err
+
+		}
+		if !allowed() {
+			return "", needAccess
+		}
+		if err := s.raw.act(ctx, "", "drive", local); err != nil {
+			return "", err
+		}
+		return describe(local), nil
+	}
 	if !known && unsafePrompt(m.Goal, nil) {
 		return "", needAccess
 	}

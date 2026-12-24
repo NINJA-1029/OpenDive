@@ -75,3 +75,29 @@ func TestDesktopLocalCommand(t *testing.T) {
 		t.Fatal(err, f.actions)
 	}
 }
+func TestDesktopRoutineOpenWithoutForeground(t *testing.T) {
+	s, f := desktopFixture(t)
+	readDesktop = func() (desktopState, error) { return desktopState{}, staleDesktop }
+	answer, err := s.runDesktop(context.Background(), islandMessage{Goal: "open settings"})
+	if err != nil || answer != "Open settings" || f.captures != 0 || len(f.actions) != 1 || f.actions[0] != " drive open" {
+		t.Fatal(answer, err, f.captures, f.actions)
+	}
+}
+
+func TestDesktopNonRoutineOpenNeedsForeground(t *testing.T) {
+	s, f := desktopFixture(t)
+	readDesktop = func() (desktopState, error) { return desktopState{}, staleDesktop }
+	_, err := s.runDesktop(context.Background(), islandMessage{Goal: "open https://example.com"})
+	if err == nil || len(f.actions) != 0 {
+		t.Fatal(err, f.actions)
+	}
+}
+
+func TestDesktopRoutineOpenRequiresGrant(t *testing.T) {
+	s, f := desktopFixture(t)
+	s.access.current.Store(&grantSet{})
+	_, err := s.runDesktop(context.Background(), islandMessage{Goal: "open settings"})
+	if err == nil || len(f.actions) != 0 {
+		t.Fatal(err, f.actions)
+	}
+}
