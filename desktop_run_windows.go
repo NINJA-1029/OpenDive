@@ -3,7 +3,6 @@ package main
 import (
 	"golang.org/x/sys/windows"
 	"os"
-	"strings"
 )
 
 func init() {
@@ -57,8 +56,7 @@ func resolveDesktopTarget(state desktopState, a Action, screen bool) (string, Ac
 	if err != nil || t.pid == uint32(os.Getpid()) || ((!screen || !pointer) && t.ID != state.focus) {
 		return "", a, staleDesktop
 	}
-	switch strings.ToLower(t.App) {
-	case "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "regedit.exe", "credentialuibroker.exe", "consent.exe":
+	if desktopBlockedApp(t.App) {
 		return "", a, needAccess
 	}
 	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, t.pid)

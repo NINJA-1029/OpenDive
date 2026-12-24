@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"time"
 )
@@ -191,5 +192,17 @@ var staleDesktop = errors.New("The active app or display changed. Desktop contro
 
 func desktopRules() string {
 	rules := strings.Replace(visionRules, "You see one window.", "You see one authorized Windows display. Use screen coordinates. Click a visible app to focus it before typing.", 1)
+	if os.Getenv("OPENDIVE_ENABLE_CLI") == "1" {
+		rules = strings.Replace(rules, "Never run commands, use a terminal, ", "Use a terminal only when the user explicitly requests CLI work. Never ", 1)
+	}
 	return strings.Replace(rules, "After each action the user decides whether to continue with a new image.", "Actions execute automatically. Inspect the new image after each step and return done as soon as the goal is met.", 1)
+}
+func desktopBlockedApp(app string) bool {
+	switch strings.ToLower(app) {
+	case "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe":
+		return os.Getenv("OPENDIVE_ENABLE_CLI") != "1"
+	case "regedit.exe", "credentialuibroker.exe", "consent.exe":
+		return true
+	}
+	return false
 }
