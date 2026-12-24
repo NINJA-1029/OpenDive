@@ -359,7 +359,7 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 }
 func routineLocal(a Action) bool {
 	return a.Kind == "scroll" || a.Kind == "move" || a.Kind == "wait" ||
-		(a.Kind == "open" && (a.Text == "notepad" || a.Text == "calculator" || a.Text == "paint" || a.Text == "explorer"))
+		(a.Kind == "open" && (a.Text == "notepad" || a.Text == "calculator" || a.Text == "paint" || a.Text == "explorer" || a.Text == "settings" || a.Text == "clock" || a.Text == "desktop" || a.Text == "pictures" || a.Text == "documents" || a.Text == "downloads" || a.Text == "task manager"))
 }
 func reviewedStep(t *task, phase, label, detail string) reply {
 	a := t.next

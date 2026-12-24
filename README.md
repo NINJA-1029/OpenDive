@@ -119,7 +119,7 @@ Use the selector under the text box. The window picker opens for modes that may 
 | Drive | Uses the foreground mouse and keyboard for a step. Leave the mouse and keyboard idle during typing or dragging. |
 | Background | Sends messages directly to compatible Windows controls. Focus a text field before switching away. Some apps ignore messages. Use Drive for dragging and modified shortcuts. |
 
-In Drive or Background, direct local scroll, move, wait and opening Notepad, Calculator, Paint or Explorer run without review after the usual access, mode and target checks. Model-proposed actions, typing, clicks, keys, drags, URLs and other launches still require review.
+In Drive or Background, direct local scroll, move, wait and opening Notepad, Calculator, Paint, Explorer, Settings, Clock, Task Manager, Desktop, Pictures, Documents or Downloads run without review after the usual access, mode and target checks. Model-proposed actions, typing, clicks, keys, drags, URLs and other launches still require review.
 
 ## Offline command examples
 

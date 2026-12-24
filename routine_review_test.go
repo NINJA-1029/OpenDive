@@ -3,7 +3,7 @@ package main
 import "testing"
 
 func TestRoutineLocalReviewBoundary(t *testing.T) {
-	for _, goal := range []string{"scroll down", "move 100 100", "open calculator", "open notepad", "open paint", "open explorer"} {
+	for _, goal := range []string{"scroll down", "move 100 100", "open calculator", "open notepad", "open paint", "open explorer", "open settings", "open clock", "open desktop", "open pictures", "open documents", "open downloads", "open task manager"} {
 		f := setupFixture()
 		f.must(t, request{ID: "editor", Mode: "drive", Goal: goal}, "done")
 		if len(f.actions) != 1 {
@@ -11,7 +11,7 @@ func TestRoutineLocalReviewBoundary(t *testing.T) {
 		}
 
 	}
-	for _, goal := range []string{"type hello", "click 10 10", "press enter", "open settings", "open https://example.com"} {
+	for _, goal := range []string{"type hello", "click 10 10", "press enter", "open https://example.com"} {
 		f := setupFixture()
 		f.must(t, request{ID: "editor", Mode: "drive", Goal: goal}, "approve")
 		if len(f.actions) != 0 {
