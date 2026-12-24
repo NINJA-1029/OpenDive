@@ -33,6 +33,14 @@ func (m *paneMotion) target(now time.Time, msg islandMessage) {
 	if m.to == to {
 		return
 	}
+	// Retrace the same curve on pointer reversals. Restarting the easing
+	// from zero on each enter/leave makes the bar hesitate under the cursor.
+	if m.from == to && now.Before(m.start.Add(m.duration)) {
+		elapsed := max(time.Duration(0), now.Sub(m.start))
+		m.from, m.to = m.to, m.from
+		m.start = now.Add(elapsed - m.duration)
+		return
+	}
 	from := m.at(now)
 	// Short reversals should not take as long as a full expansion.
 	distance := max(math.Abs(from.width-to.width), math.Abs(from.height-to.height))

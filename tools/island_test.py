@@ -21,6 +21,7 @@ window.chrome.webview={postMessage(raw){
   if(m.key!=='testkey1')throw Error('Missing session key');
   if(m.op==='size'){
     window.lastSize=m;
+    if(window.holdSize)return;
     root.style.width=m.width+'px';
     root.style.height=m.height+'px';
   }else log.push(m)
@@ -106,7 +107,35 @@ with sync_playwright() as pw:
     assert page.evaluate("orb === document.querySelector('.ai-orb')")
     page.locator("main").hover()
     check("hover", 240, 48)
+    # Simulate the intermediate native client sizes, including mid-hover
+    # reversals. The original controls must survive each change of direction.
+    samples = page.evaluate("""async () => {
+      const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const hint = document.querySelector('.shortcut');
+      const samples = [];
+      for (const w of [240, 230, 220, 210, 180, 210, 220, 230, 240]) {
+        root.style.width = w + 'px';
+        await paint();
+        samples.push(Number(getComputedStyle(hint).opacity));
+        if (orb !== document.querySelector('.ai-orb')) throw Error('orb replaced');
+      }
+      return samples;
+    }""")
+    assert samples == samples[::-1] and samples[0] == 1 and samples[4] == 0, samples
+    assert samples[:5] == sorted(samples[:5], reverse=True) and 0 < samples[1] < 1, samples
+    # Hold the host small while the destination mounts. Text should already
+    # have the final line lengths even before WebView2 catches up.
+    page.evaluate("window.holdSize = true")
     page.get_by_text("Ask OpenDive").click()
+    page.locator(".state-command").wait_for()
+    assert page.evaluate("""() => {
+      const panel = document.querySelector('section');
+      const stable = panel.offsetWidth === 618 && panel.offsetHeight === 314 && root.offsetWidth === 240;
+      root.style.width = lastSize.width + 'px';
+      root.style.height = lastSize.height + 'px';
+      window.holdSize = false;
+      return stable;
+    }""")
     check("command", 620, 316)
     page.get_by_title("Settings", exact=True).click()
     check("settings", 460, 256)
