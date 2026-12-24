@@ -505,6 +505,12 @@ main.opendive-glass.light {
   padding: 0;
   justify-self: start;
 }
+.state-settings .follow {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
 .state-settings input[type="checkbox"] {
   flex: none;
   width: 14px;

@@ -64,6 +64,9 @@ with sync_playwright() as pw:
     assert not page.get_by_label("Low power").is_checked()
     page.get_by_text("Customize").click()
     assert page.locator(".permission-grid input:checked").count() == 5
+    follow = page.get_by_label("Voice + all displays")
+    assert not follow.is_checked()
+    follow.check()
     remember = page.get_by_label("Remember access")
     assert remember.is_checked()
     remember.uncheck()
@@ -73,7 +76,7 @@ with sync_playwright() as pw:
     page.get_by_text("Retry settings", exact=True).wait_for()
     remember.check()
     page.get_by_text("Allow & remember", exact=True).click()
-    assert page.evaluate("['remember','session','mic','window','input','qwen','pixels'].every(k=> log.filter(m=>m.op==='access').at(-1)[k])")
+    assert page.evaluate("['follow','remember','session','mic','window','input','qwen','pixels'].every(k=> log.filter(m=>m.op==='access').at(-1)[k])")
     reply("access")
     event(status=s)
     check("collapsed",180,44)
