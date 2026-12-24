@@ -53,7 +53,8 @@ func TestDesktopStopsBeforeInput(t *testing.T) {
 				case "stop":
 					s.stop(true)
 				case "focus":
-					readDesktop = func() (desktopState, error) { return desktopState{focus: "different"}, nil }
+					old := readDesktop
+					readDesktop = func() (desktopState, error) { state, err := old(); state.focus += "x"; return state, err }
 				case "target":
 					desktopTarget = func(desktopState, Action, bool) (string, Action, error) { return "", Action{}, needAccess }
 				}
@@ -99,5 +100,58 @@ func TestDesktopRoutineOpenRequiresGrant(t *testing.T) {
 	_, err := s.runDesktop(context.Background(), islandMessage{Goal: "open settings"})
 	if err == nil || len(f.actions) != 0 {
 		t.Fatal(err, f.actions)
+	}
+}
+
+func TestDesktopReplansFocus(t *testing.T) {
+	s, f := desktopFixture(t)
+	plans := 0
+	var targeted []Action
+	desktopTarget = func(d desktopState, a Action, _ bool) (string, Action, error) {
+		targeted = append(targeted, a)
+		return d.focus, a, nil
+	}
+	f.fx.plan = func(_ context.Context, _ Provider, _ string, _ []byte, h []Action) (Action, error) {
+		plans++
+		if plans == 1 {
+			readDesktop = func() (desktopState, error) { return desktopState{focus: "other"}, nil }
+			a := f.next
+			a.X = 100
+			return a, nil
+		}
+		if len(h) == 0 {
+			a := f.next
+			a.X = 200
+			return a, nil
+		}
+		return Action{Kind: "done", Text: "Finished"}, nil
+	}
+	s.raw = s.guardEffects(f.fx)
+	answer, err := s.runDesktop(context.Background(), islandMessage{Goal: "find the menu"})
+	if err != nil || answer != "Finished" || plans != 3 || len(targeted) != 1 || targeted[0].X != 200 || len(f.actions) != 1 {
+		t.Fatal(answer, err, plans, targeted, f.actions)
+	}
+}
+
+func TestDesktopRetriesTransientState(t *testing.T) {
+	s, f := desktopFixture(t)
+	reads := 0
+	readDesktop = func() (desktopState, error) {
+		reads++
+		if reads == 1 {
+			return desktopState{}, staleDesktop
+		}
+		return desktopState{focus: "editor"}, nil
+	}
+	f.fx.plan = func(_ context.Context, _ Provider, _ string, _ []byte, h []Action) (Action, error) {
+		if len(h) == 0 {
+			return f.next, nil
+		}
+		return Action{Kind: "done", Text: "Finished"}, nil
+	}
+	s.raw = s.guardEffects(f.fx)
+	answer, err := s.runDesktop(context.Background(), islandMessage{Goal: "find the menu"})
+	if err != nil || answer != "Finished" || reads < 3 || len(f.actions) != 1 {
+		t.Fatal(answer, err, reads, f.actions)
 	}
 }

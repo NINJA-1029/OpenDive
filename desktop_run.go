@@ -108,6 +108,14 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 	}
 	ctx = context.WithValue(ctx, desktopContext{}, true)
 	var history []Action
+	retryCount := 0
+	retry := func() bool {
+		if retryCount >= 3 {
+			return false
+		}
+		retryCount++
+		return true
+	}
 	for len(history) < 12 {
 		if err := desktopDelay(ctx); err != nil {
 			return "", err
@@ -117,6 +125,9 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 		}
 		state, err := desktopStateFor(g)
 		if err != nil {
+			if errors.Is(err, staleDesktop) && retry() {
+				continue
+			}
 			return "", err
 		}
 		a := local
@@ -148,6 +159,9 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 					return "", err
 				}
 				if changed(frame, fresh) {
+					if retry() {
+						continue
+					}
 					return "", errors.New("Desktop changed during planning. Stopped before input.")
 				}
 				if n := len(history); n >= 2 && history[n-1] == a && history[n-2] == a {
@@ -163,10 +177,19 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 			}
 			current, err := desktopStateFor(g)
 			if err != nil || state != current {
+				if !known && (err == nil || errors.Is(err, staleDesktop)) && retry() {
+					continue
+				}
+				if err != nil {
+					return "", err
+				}
 				return "", staleDesktop
 			}
 			id, step, err := desktopTarget(state, a, !known)
 			if err != nil {
+				if !known && errors.Is(err, staleDesktop) && retry() {
+					continue
+				}
 				return "", err
 			}
 			if !allowed() {
@@ -183,6 +206,7 @@ func (s *service) runDesktop(ctx context.Context, m islandMessage) (answer strin
 		if known || isInk(a.Kind) {
 			return describe(a), nil
 		}
+		retryCount = 0
 		history = append(history, a)
 	}
 	return "", errors.New("Desktop stopped after 12 steps. Check progress before continuing.")
