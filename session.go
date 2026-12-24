@@ -346,13 +346,21 @@ func (e *engine) step(ctx context.Context, t *task) (reply, error) {
 	if t.Mode == "background" && (a.Kind == "drag" || strings.Contains(a.Key, "+")) {
 		return reply{}, errors.New("use Drive for dragging or a multi-key shortcut")
 	}
+	// Direct local navigation is low-risk; all other input is reviewed.
+	if !t.model && routineLocal(a) {
+		return e.execute(ctx, t)
+	}
+
 	detail := "Check the exact input and its consequences in " + t.target.Title + " before running it."
 	if a.Kind == "open" {
 		detail = "Launch the Windows application."
 	}
 	return reviewedStep(t, "approve", label, detail), nil
 }
-
+func routineLocal(a Action) bool {
+	return a.Kind == "scroll" || a.Kind == "move" || a.Kind == "wait" ||
+		(a.Kind == "open" && (a.Text == "notepad" || a.Text == "calculator" || a.Text == "paint" || a.Text == "explorer"))
+}
 func reviewedStep(t *task, phase, label, detail string) reply {
 	a := t.next
 	out := reply{Phase: phase, Label: label, Detail: detail}

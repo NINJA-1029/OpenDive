@@ -204,8 +204,7 @@ func TestGuideAndBackground(t *testing.T) {
 	if _, err := f.run(context.Background(), "start", request{ID: "editor", Mode: "background", Goal: "press ctrl+c"}); err == nil {
 		t.Fatal("shortcut posted")
 	}
-	r := f.must(t, request{ID: "editor", Mode: "background", Goal: "scroll up"}, "approve")
-	f.must(t, request{Ticket: r.Ticket}, "done")
+	f.must(t, request{ID: "editor", Mode: "background", Goal: "scroll up"}, "done")
 	if f.actions[1] != "editor background scroll" {
 		t.Error(f.actions)
 	}

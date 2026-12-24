@@ -27,7 +27,7 @@ func TestIslandReviewAndStopBarrier(t *testing.T) {
 		t.Fatal("permissions widened")
 	}
 	epoch := s.stopEpoch.Load()
-	start := islandMessage{Op: "start", Goal: "open calculator", Epoch: epoch}
+	start := islandMessage{Op: "start", Goal: "open settings", Epoch: epoch}
 	r, err := run(start)
 	if err != nil {
 		t.Fatal(err)

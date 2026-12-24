@@ -116,8 +116,10 @@ Use the selector under the text box. The window picker opens for modes that may 
 | --- | --- |
 | Preview | Shows the proposed step without sending input. Offline previews can run without a target. |
 | Guide | Points to a location or describes a step for you to perform. Keep the target visible beside OpenDive. |
-| Drive | Uses the foreground mouse and keyboard for one approved step. Leave the mouse and keyboard idle during typing or dragging. |
+| Drive | Uses the foreground mouse and keyboard for a step. Leave the mouse and keyboard idle during typing or dragging. |
 | Background | Sends messages directly to compatible Windows controls. Focus a text field before switching away. Some apps ignore messages. Use Drive for dragging and modified shortcuts. |
+
+In Drive or Background, direct local scroll, move, wait and opening Notepad, Calculator, Paint or Explorer run without review after the usual access, mode and target checks. Model-proposed actions, typing, clicks, keys, drags, URLs and other launches still require review.
 
 ## Offline command examples
 
